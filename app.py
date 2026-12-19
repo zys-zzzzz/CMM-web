@@ -1,6 +1,6 @@
 import json, os, re, urllib.request, urllib.parse
 import streamlit as st
-from forms import fields,names,units,options,schema,template,prepare,normalize
+from forms import fields,names,units,options,schema,template,prepare,normalize,eyes,vision,urea_help
 from transfer import SignedFileClient
 
 st.set_page_config(page_title="心有灵析 · 心血管健康",page_icon="🫀",layout="wide")
@@ -76,16 +76,22 @@ def personal(short):
         else:
             d["baseline_cvd"]=choice(names["baseline_cvd"],*options["baseline_cvd"],"history")
             st.caption("仅适用于基线无心脏疾病及脑卒中记录者。年龄必填，BMI 自动计算，其他指标不详请留空。")
-            for title,keys in [("体格检查","age height_cm weight_kg WC_cm systolic diastolic pulse heart_rate temperature left_naked_eye right_naked_eye"),("检验指标","TC HDL_C LDL_C TG WBC Creatinine Urea"),("身体功能与生活方式","exercise heart_rhythm exercise_freq diet drink_freq")]:
+            for title,keys in [("体格检查","age height_cm weight_kg WC_cm systolic diastolic pulse heart_rate temperature"),("裸眼视力","left_naked_eye right_naked_eye"),("检验指标","TC HDL_C LDL_C TG WBC Creatinine Urea"),("身体功能与生活方式","exercise heart_rhythm exercise_freq diet drink_freq")]:
                 st.subheader(title)
+                if title=="裸眼视力":
+                    st.caption("按体检报告选择或输入裸眼视力。选项依次为小数制 / 五分制。不清楚或只有矫正视力时请留空。")
                 for i,k in enumerate(keys.split()):
                     if i%2==0:cols=st.columns(2)
                     with cols[i%2]:
-                        if k in options:d[k]=choice(names[k],*options[k],k)
+                        if k in eyes:
+                            choices={f"{dec}  /  {five}":dec for five,dec in vision.items()}
+                            val=st.selectbox(names[k],list(choices),index=None,accept_new_options=True,placeholder="选择或输入，如 0.8 或 4.9",key=k)
+                            d[k]=choices.get(val,val)
+                        elif k in options:d[k]=choice(names[k],*options[k],k)
                         else:
                             lo,hi=schema["bounds"][k]
                             typ=int if k=="age" else float
-                            d[k]=st.number_input(names[k]+"（"+units[k]+"）",typ(lo),typ(hi),value=None,key=k)
+                            d[k]=st.number_input(names[k]+"（"+units[k]+"）",typ(lo),typ(hi),value=None,key=k,help=urea_help if k=="Urea" else None)
             d["BMI"]=None
         st.caption("提交后将本次评估数据发送至百炼。结果用于研究性复核，不能据此确诊。")
         go=st.form_submit_button("开始评估",type="primary",width="stretch")

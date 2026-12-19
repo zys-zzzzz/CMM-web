@@ -5,9 +5,13 @@ from openpyxl.styles import Font, PatternFill
 
 schema=json.loads(Path(__file__).with_name("schema.json").read_text())
 fields=schema["fields"]+["baseline_cvd"]
-names=dict(zip(fields,"年龄 收缩压 舒张压 BMI 总胆固醇 高密度脂蛋白胆固醇 脉率 腰围 心率 白细胞计数 肌酐 尿素 低密度脂蛋白胆固醇 甘油三酯 体温 左眼裸眼视力 右眼裸眼视力 身高 体重 运动功能 心律 锻炼频率 饮食习惯 饮酒频率 既往心脏疾病或脑卒中记录".split()))
+names=dict(zip(fields,"年龄 收缩压 舒张压 BMI 总胆固醇 高密度脂蛋白胆固醇 脉率 腰围 心率 白细胞计数 肌酐 血尿素（UREA） 低密度脂蛋白胆固醇 甘油三酯 体温 左眼裸眼视力 右眼裸眼视力 身高 体重 运动功能 心律 锻炼频率 饮食习惯 饮酒频率 既往心脏疾病或脑卒中记录".split()))
 units=dict(zip(fields,"岁 mmHg mmHg kg/m² mmol/L mmol/L 次/分 cm 次/分 10⁹/L μmol/L mmol/L mmol/L mmol/L ℃ 小数 小数 cm kg".split()))
 options=dict(exercise=(0,"正常 异常"),heart_rhythm=(0,"齐 不齐"),exercise_freq=(1,"每天 每周一次以上 偶尔 不锻炼"),diet=(1,"荤素均衡 荤食为主 素食为主"),drink_freq=(1,"从不 偶尔 经常 每天"),baseline_cvd=(0,"无 有 不清楚"))
+vision={4.0:0.1,4.1:0.12,4.2:0.15,4.3:0.2,4.4:0.25,4.5:0.3,4.6:0.4,4.7:0.5,4.8:0.6,4.9:0.8,5.0:1.0,5.1:1.2,5.2:1.5,5.3:2.0}
+eyes=("left_naked_eye","right_naked_eye")
+units.update({k:"小数制或五分制（4.0～5.3）" for k in eyes})
+urea_help="在血液生化或肾功能报告中查找尿素（UREA），单位 mmol/L。仅有尿素氮（BUN）、单位不同或不确定时请先留空核实。"
 def template():
     wb=Workbook()
     sheet=wb.active
@@ -20,7 +24,7 @@ def template():
         if k in options:
             start,vals=options[k]
             detail="  ".join(f"{i}={v}" for i,v in enumerate(vals.split(),start))
-        info.append([k,names[k],detail,dict(age="65至110岁，必填",BMI="可由身高体重计算",baseline_cvd="仅核实无记录时填写0").get(k,"不详留空，不填假值")])
+        info.append([k,names[k],detail,urea_help if k=="Urea" else dict(age="65至110岁，必填",BMI="可由身高体重计算",baseline_cvd="仅核实无记录时填写0").get(k,"不详留空，不填假值")])
     for ws in wb:
         ws.freeze_panes="B2"
         for cell in ws[1]:
@@ -41,6 +45,7 @@ def normalize(d):
         try:
             if isinstance(v,bool):raise ValueError
             v=float(v)
+            if k in eyes:v=vision.get(v,v)
             if not math.isfinite(v):raise ValueError
             if k in options:
                 base,opts=options[k]
