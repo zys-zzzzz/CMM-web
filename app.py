@@ -363,12 +363,34 @@ def personal(short):
         st.markdown(S.answer)
     chat()
 
+class BatchError(Exception):
+    pass
+
 def batch_result(txt,n):
-    obj=json.loads(re.sub(r"^```(?:json)?\s*|\s*```$","",txt.strip()))
-    if obj.get("status")!="completed" or obj.get("skill")!="cvd65-three-year" or obj.get("horizon")!=3:raise RuntimeError
-    total,g,b,p=[obj[k] for k in ["records","valid","rejected","positive"]]
-    if not all(type(v)==int for v in (total,g,b,p)) or not (total==n==g+b and b>=0 and 0<=p<=g and g>0):raise RuntimeError
-    if abs(p/g-float(obj["positive_fraction"]))>.0001:raise RuntimeError
+    # Never display the raw model response or the signed input URL.
+    text=txt.strip()
+    try:
+        obj=json.loads(text)
+    except json.JSONDecodeError:
+        blocks=re.findall(r"```(?:json)?\s*(.*?)```",text,re.I|re.S)
+        if len(blocks)!=1:
+            raise BatchError("百炼未返回约定的统计表。请检查已发布的网页提示词和三年技能中的 scripts/web_batch.py。")
+        try:obj=json.loads(blocks[0])
+        except json.JSONDecodeError:raise BatchError("百炼返回的统计格式不完整，请核对工具执行记录。")
+    if not isinstance(obj,dict):raise BatchError("百炼未返回单一统计对象。")
+    if obj.get("status")!="completed":
+        code=str(obj.get("code",""))
+        if not re.fullmatch("[A-Z][A-Z0-9_]{1,70}",code):code="未提供错误码"
+        if obj.get("status")=="no_valid_rows":raise BatchError("技能未找到可计算的记录，请核对年龄、病史和缺失项。")
+        raise BatchError("三年预测技能未确认完成（"+code+"）。请核对百炼工具调用记录。")
+    if obj.get("skill")!="cvd65-three-year" or obj.get("horizon")!=3:
+        raise BatchError("返回的技能名称或预测年限缺失或不匹配，请核对三年预测技能。")
+    total,g,b,p=[obj.get(k) for k in ["records","valid","rejected","positive"]]
+    if not all(type(v)==int for v in (total,g,b,p)) or not (total==n==g+b and b>=0 and 0<=p<=g and g>0):
+        raise BatchError("百炼统计人数缺失或与上传记录数不符，已停止展示。")
+    f=obj.get("positive_fraction")
+    if type(f) not in (int,float) or not math.isfinite(f) or not 0<=f<=1 or abs(p/g-f)>.0001:
+        raise BatchError("待复核比例与人数无法核对。请检查技能返回的 positive_fraction。")
     return obj
 
 def group():
@@ -390,6 +412,8 @@ def group():
     st.caption("提交后体检指标将经私有 OSS 传至百炼。请仅在授权的内部环境使用。")
     if st.button("提交三年预测",type="primary"):
         S.pop("result",None)
+        stage="上传配置"
+        bar=None
         try:
             with st.spinner("正在处理批量报告，请勿重复提交…",show_time=True):
                 conf={k:secret(k) for k in ("OSS_BUCKET","OSS_ENDPOINT","OSS_ACCESS_KEY_ID","OSS_ACCESS_KEY_SECRET")}
@@ -397,15 +421,36 @@ def group():
                     st.error("请先配置百炼和匹配技能的私有 OSS。")
                     return
                 bar=st.progress(25,text="1 / 4 · 校验通过，正在上传并核对文件")
+                stage="OSS 上传及回读"
                 manifest=SignedFileClient(conf).upload(raw,n)
                 bar.progress(50,text="2 / 4 · 正在请求百炼批量计算")
-                txt,_=ask("医务人员群体评估，仅按网页群体输入流程执行三年预测。仅返回约定JSON。\nxyl_batch="+json.dumps({"manifest":manifest}),url=manifest["url"])
+                stage="百炼应用请求"
+                instructions=("医务人员群体评估。激活 cvd65-three-year，使用 write 将下方 manifest 对象完整写入临时文件。"
+                    "在技能目录执行 python3 scripts/web_batch.py < 本次清单文件。禁止将清单直接传给 predict.py。"
+                    "禁止读取逐人信息。成功时使用 download_file 导出两份文件。仅返回单一JSON对象，"
+                    "原样保留 status、skill、horizon、records、valid、rejected、positive、positive_fraction，"
+                    "加上 result_url 和 review_url，导出失败对应值填 null。计算失败仅返回 status 和真实 code。"
+                    "不要输出签名链接或编造结果。")
+                txt,_=ask(instructions+"\nxyl_batch="+json.dumps({"manifest":manifest},separators=(",",":")))
+                stage="批量统计核对"
                 bar.progress(75,text="3 / 4 · 正在核对批量统计")
                 S.result=(f.file_id,batch_result(txt,n))
                 bar.progress(100,text="4 / 4 · 统计结果已核对")
-        except Exception:
-            if "bar" in locals():bar.empty()
-            st.error("未取得可核对的批量结果。请核对 OSS 和百炼网页技能脚本、提示词及工具调用记录。")
+        except Exception as exc:
+            if bar is not None:bar.empty()
+            if isinstance(exc,(UploadError,InputError,BatchError)):
+                detail=str(exc)
+            elif isinstance(exc,urllib.error.HTTPError):
+                detail=f"HTTP {exc.code}。请核对应用发布状态、调用权限和配置。"
+            elif isinstance(exc,ModuleNotFoundError):
+                detail="依赖未安装，请核对 requirements.txt 中的 oss2。"
+            elif isinstance(exc,TimeoutError):
+                detail="等待超时，请先查看本次调用记录。"
+            elif isinstance(exc,urllib.error.URLError):
+                detail="无法连接服务，请核对网络。"
+            else:
+                detail="未得到可核实的响应（"+type(exc).__name__+"）。"
+            st.error(stage+"未通过。"+detail)
     if S.get("result") and S.result[0]==f.file_id:
         r=S.result[1];g=r["valid"];p=r["positive"]
         for col,label,v in zip(st.columns(3),["有效记录","待复核","拒算"],[g,p,r["rejected"]]):col.metric(label,v)
