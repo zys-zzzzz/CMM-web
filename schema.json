@@ -1,0 +1,133 @@
+{
+  "fields": [
+    "age",
+    "systolic",
+    "diastolic",
+    "BMI",
+    "TC",
+    "HDL_C",
+    "pulse",
+    "WC_cm",
+    "heart_rate",
+    "WBC",
+    "Creatinine",
+    "Urea",
+    "LDL_C",
+    "TG",
+    "temperature",
+    "left_naked_eye",
+    "right_naked_eye",
+    "height_cm",
+    "weight_kg",
+    "exercise",
+    "heart_rhythm",
+    "exercise_freq",
+    "diet",
+    "drink_freq"
+  ],
+  "bounds": {
+    "age": [
+      65,
+      110
+    ],
+    "systolic": [
+      70,
+      260
+    ],
+    "diastolic": [
+      30,
+      150
+    ],
+    "BMI": [
+      10,
+      80
+    ],
+    "TC": [
+      0.1,
+      15
+    ],
+    "HDL_C": [
+      0.1,
+      15
+    ],
+    "pulse": [
+      30,
+      200
+    ],
+    "WC_cm": [
+      50,
+      200
+    ],
+    "heart_rate": [
+      30,
+      200
+    ],
+    "WBC": [
+      2,
+      20
+    ],
+    "Creatinine": [
+      20,
+      300
+    ],
+    "Urea": [
+      1,
+      50
+    ],
+    "LDL_C": [
+      0.1,
+      15
+    ],
+    "TG": [
+      0.1,
+      15
+    ],
+    "temperature": [
+      30,
+      45
+    ],
+    "left_naked_eye": [
+      0.01,
+      2
+    ],
+    "right_naked_eye": [
+      0.01,
+      2
+    ],
+    "height_cm": [
+      80,
+      250
+    ],
+    "weight_kg": [
+      30,
+      300
+    ]
+  },
+  "cats": [
+    [
+      0.0,
+      1.0
+    ],
+    [
+      0.0,
+      1.0
+    ],
+    [
+      1.0,
+      2.0,
+      3.0,
+      4.0
+    ],
+    [
+      1.0,
+      2.0,
+      3.0
+    ],
+    [
+      1.0,
+      2.0,
+      3.0,
+      4.0
+    ]
+  ]
+}
