@@ -14,25 +14,40 @@ vision={4.0:0.1,4.1:0.12,4.2:0.15,4.3:0.2,4.4:0.25,4.5:0.3,4.6:0.4,4.7:0.5,4.8:0
 eyes=("left_naked_eye","right_naked_eye")
 units.update({k:"小数制或五分制（4.0～5.3）" for k in eyes})
 urea_help="在血液生化或肾功能报告中查找尿素（UREA），单位 mmol/L。仅有尿素氮（BUN）、单位不同或不确定时请先留空核实。"
+headers_cn={**names,"BMI":"体质指数","Urea":"血尿素","baseline_cvd":"既往心脏疾病或脑卒中记录"}
+to_field={v:k for k,v in headers_cn.items()}
 def template():
+    from openpyxl.worksheet.datavalidation import DataValidation
+    from openpyxl.styles import Alignment
+    from openpyxl.utils import get_column_letter
     wb=Workbook()
     sheet=wb.active
     sheet.title="体检数据"
-    sheet.append(fields)
+    sheet.append([headers_cn[k] for k in fields])
     info=wb.create_sheet("填写说明")
-    info.append(["列名","体检指标","单位或编码","说明"])
-    for k in fields:
+    info.append(["序号","体检指标","单位或选项","填写提示"])
+    for i,k in enumerate(fields,1):
         detail=units.get(k)
         if k in options:
-            start,vals=options[k]
-            detail="  ".join(f"{i}={v}" for i,v in enumerate(vals.split(),start))
-        info.append([k,names[k],detail,urea_help if k=="Urea" else dict(age="65至110岁，必填",BMI="可由身高体重计算",baseline_cvd="仅核实无记录时填写0").get(k,"不详留空，不填假值")])
+            opts=options[k][1].split()
+            detail="、".join(opts)
+            dv=DataValidation(type="list",formula1='"'+','.join(opts)+'"',allow_blank=True)
+            dv.showErrorMessage=True
+            dv.errorTitle="选项不符"
+            dv.error="请从下拉列表选择"
+            sheet.add_data_validation(dv)
+            col=get_column_letter(i)
+            dv.add(f"{col}2:{col}10001")
+        tip={"age":"必填，65 至 110 周岁","BMI":"留空时按身高和体重自动计算","baseline_cvd":"必填，只有确认无既往记录者适用","Urea":"请按肾功能报告中的血尿素填写，单位不明时留空核实"}.get(k,"不详请留空")
+        info.append([i,headers_cn[k],detail,tip])
     for ws in wb:
         ws.freeze_panes="B2"
+        ws.row_dimensions[1].height=32
         for cell in ws[1]:
             cell.font=Font(bold=True,color="FFFFFF")
             cell.fill=PatternFill("solid",fgColor="155956")
-            ws.column_dimensions[cell.column_letter].width=21 if ws==sheet else [24,32,55,38][cell.column-1]
+            cell.alignment=Alignment(horizontal="center",vertical="center")
+            ws.column_dimensions[cell.column_letter].width=max(14,2.5*len(cell.value)+5) if ws==sheet else [10,32,46,58][cell.column-1]
     buf=io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -46,6 +61,9 @@ def normalize(d):
             continue
         try:
             if isinstance(v,bool):raise ValueError
+            if k in options and isinstance(v,str):
+                start,words=options[k]
+                v={word:i for i,word in enumerate(words.split(),start)}.get(v.strip(),v)
             v=float(v)
             if k in eyes:v=vision.get(v,v)
             if not math.isfinite(v):raise ValueError
@@ -78,8 +96,8 @@ def prepare(raw,excel):
         rows=ws.values
     else:
         rows=csv.reader(io.StringIO(raw.decode("utf-8-sig")))
-    head=list(next(rows,[]))
-    if len(head)!=len(fields) or set(head)!=set(fields):raise ValueError("请使用下载模板的25列英文表头，不添加姓名、电话等额外字段")
+    head=[to_field.get(str(v).strip(),str(v).strip()) for v in next(rows,[])]
+    if len(head)!=len(fields) or set(head)!=set(fields):raise ValueError("请使用下载模板的25列中文表头，不添加姓名、电话等额外字段")
     buf=io.StringIO()
     w=csv.DictWriter(buf,fieldnames=fields)
     w.writeheader()
@@ -92,7 +110,7 @@ def prepare(raw,excel):
     if not count:raise ValueError("表格没有数据")
     return buf.getvalue().encode("utf-8-sig"),count,issues
 
-"""Validate model fields and transfer the raw CSV via a short-lived private URL."""
+
 import base64
 import csv
 import hashlib
@@ -355,7 +373,7 @@ def batch_result(txt,n):
 
 def group():
     st.download_button("下载 Excel 体检模板",template(),"心有灵析_三年预测.xlsx")
-    st.caption("请按第二张工作表的编码填写。上传 Excel 第一张表或 UTF-8 CSV，勿包含身份信息。")
+    st.caption("请按第二张工作表的说明填写，分类项可直接下拉选择。上传 Excel 第一张表或 UTF-8 CSV，勿包含身份信息。")
     f=st.file_uploader("上传体检表",type=["xlsx","csv"])
     if not f:
         S.pop("result",None)
@@ -414,7 +432,7 @@ st.markdown("""<style>
 [data-testid=stColumn]:has(.intro-title){align-self:center;min-width:0}
 [data-testid=stColumn]:has(.intro-title) [data-testid=stImage]{mask-image:linear-gradient(transparent,#000 28%,#000 78%,transparent),linear-gradient(90deg,transparent,#000 12%,#000 86%,transparent);mask-composite:intersect}
 [data-testid=stColumn]:has(.intro-title) img{height:clamp(220px,22vw,320px);object-fit:cover;object-position:65% 60%}
-[data-testid=stVerticalBlockBorderWrapper], [data-testid=stVerticalBlock][style*="border:"],.st-key-welcome{background:#fff;border:1px solid #e1ece7!important;box-shadow:0 18px 54px #144f4010;border-radius:24px!important;padding:clamp(20px,2.6vw,36px)!important}
+[data-testid=stVerticalBlockBorderWrapper], [data-testid=stVerticalBlock][style*="border:"]{background:#fff;border:1px solid #e1ece7!important;box-shadow:0 18px 54px #144f4010;border-radius:24px!important;padding:clamp(20px,2.6vw,36px)!important}
 [data-testid=stColumn]:has(.st-key-welcome){align-self:center}
 .section-title{font-size:28px;color:#104f47;line-height:1.45;font-weight:700;margin:6px 0}
 h3,strong,[data-testid=stWidgetLabel] p{color:#124f46}
@@ -432,6 +450,25 @@ div.stButton button:disabled{opacity:.54}
 [data-testid=stNumberInput] input{text-align:center}
 .detail{color:#476660;line-height:1.8;margin:5px 0 0}
 @media(max-width:760px){.stApp [data-testid=stMainBlockContainer]{padding:4rem 15px 2rem}.brand span{margin:0;font-size:13px}.brand b{font-size:25px}.intro-title,.intro-text,.eyebrow{margin-left:0}.intro-title br{display:none}[data-testid=stColumn]:has(.intro-title) img{height:155px}.section-title{font-size:23px}}
+
+.st-key-welcome{gap:20px!important}
+.st-key-entry0,.st-key-entry1{background:#fff;border:1px solid #dceae4;border-radius:22px;padding:24px 28px;box-shadow:0 8px 30px #16463509;gap:16px!important}
+.entry-head{display:flex;align-items:center;gap:14px;color:#104f47;font-size:22px;font-weight:650}
+.entry-icon{display:grid;place-items:center;width:46px;height:46px;background:#e3f5ee;border-radius:14px;color:#08796b}
+.entry-copy{color:#466660;font-size:16px;line-height:1.75;margin:14px 0 18px}
+.st-key-entry1 .entry-icon{background:#e7f1f8;color:#235b76}
+.st-key-entry1 div.stButton button{background:#f0f8f6;border-color:#b8dcd1}
+.st-key-entry1 div.stButton button:hover{background:#deeee9}
+@media(max-width:760px){
+.st-key-entry0,.st-key-entry1{padding:18px 20px;border-radius:18px}
+.st-key-welcome{gap:14px!important}
+.entry-head{font-size:20px}
+.entry-copy{font-size:15px}
+[data-testid=stHorizontalBlock]:has(> [data-testid=stColumn] .st-key-welcome){gap:12px;flex-direction:column}
+[data-testid=stColumn]:has(.intro-title),[data-testid=stColumn]:has(.st-key-welcome){width:100%!important;flex:auto!important}
+[data-testid=stColumn]:has(.intro-title) img{height:135px}
+.intro-title,.intro-text,.eyebrow{display:none}
+}
 </style>""",unsafe_allow_html=True)
 from base64 import b64decode
 def _illustration():
@@ -3791,15 +3828,15 @@ if page in ("首页","居民"):
     home=page=="首页"
     left,right=st.columns([1.12,1],gap="large")
     with left:
-        st.markdown('<div class="eyebrow">让健康管理有迹可循</div><div class="intro-title">每一次了解，<br>都是持续守护的开始。</div><div class="intro-text">从居家自测到社区体检，了解自己的健康状况，找到下一步可以做的事。</div>',unsafe_allow_html=True)
+        st.markdown('<div class="eyebrow">让健康管理有迹可循</div><div class="intro-title">每一次了解，<br>都是持续守护的开始。</div><div class="intro-text">从居家自测到社区体检，了解健康状况，安排日常管理。</div>',unsafe_allow_html=True)
         st.image(_illustration(),width="stretch")
     with right,st.container(key="welcome"):
-        st.markdown('<div class="section-title">'+("欢迎使用心有灵析" if home else "选择评估方式")+'</div>',unsafe_allow_html=True)
-        cards=[("居民","居民端","在家填写健康问卷，或结合体检报告了解未来三年的风险。"),("群体","医务人员端","批量核对体检数据，查看群体统计和待复核清单。")] if home else [("自测","问卷自测","40 岁及以上居民，填写 12 项基本情况和生活习惯。"),("预测","三年预测","65 岁及以上居民，请准备好体检报告和既往病史。")]
+        cards=[("居民","居民端","填写健康问卷、评估未来三年风险，或直接咨询健康问题。"),("群体","医务人员端","批量导入体检表，查看统计和待复核清单。")] if home else [("自测","问卷自测","适合 40 岁及以上居民，填写 12 项基本情况和生活习惯。"),("预测","三年预测","适合 65 岁及以上居民，请准备好体检报告和既往病史。")]
+        icons=['<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/>','<rect x="4" y="5" width="16" height="16" rx="3"/><rect x="8" y="2" width="8" height="5" rx="2" fill="#e7f1f8"/><path d="M12 11v6m-3-3h6"/>']
         for i,(dest,title,desc) in enumerate(cards):
-            if i:st.divider()
-            st.markdown(f'<div class="detail">{desc}</div>',unsafe_allow_html=True)
-            st.button("进入"+title,type="primary" if not i else "secondary",width="stretch",on_click=navigate,args=(dest,))
+            with st.container(key=f"entry{i}"):
+                st.markdown(f'<div class="entry-head"><span class="entry-icon"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">{icons[i]}</svg></span>{title}</div><div class="entry-copy">{desc}</div>',unsafe_allow_html=True)
+                st.button("进入"+title,type="primary" if not i else "secondary",width="stretch",on_click=navigate,args=(dest,))
     if not home:chat()
 else:
     st.markdown(f'<div class="section-title">{t}</div><div class="detail">{sub}</div>',unsafe_allow_html=True)
