@@ -200,7 +200,7 @@ def secret(k):
 if not secret("DASHSCOPE_API_KEY") or not secret("BAILIAN_APP_ID"):
     st.warning("百炼尚未配置完整，暂时只能浏览页面。请管理员在 Streamlit Secrets 中设置 DASHSCOPE_API_KEY 和 BAILIAN_APP_ID。")
 
-def ask(prompt,session=None,url=None):
+def ask(prompt,session=None,url=None,bar=None):
     key=secret("DASHSCOPE_API_KEY")
     app=secret("BAILIAN_APP_ID")
     if not key or not re.fullmatch("[a-zA-Z0-9_-]+",app):
@@ -211,22 +211,42 @@ def ask(prompt,session=None,url=None):
     headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"}
     if secret("DASHSCOPE_WORKSPACE_ID"):headers["X-DashScope-WorkSpace"]=secret("DASHSCOPE_WORKSPACE_ID")
     req=urllib.request.Request("https://dashscope.aliyuncs.com/api/v1/apps/"+app+"/completion",json.dumps({"input":data,"parameters":{}}).encode(),headers)
-    with urllib.request.urlopen(req,timeout=300) as resp:
-        out=json.load(resp)["output"]
-    if not out.get("text"):raise RuntimeError
-    return out["text"],out.get("session_id")
+    def request_reply():
+        with urllib.request.urlopen(req,timeout=300) as resp:
+            out=json.load(resp)["output"]
+        if not out.get("text"):raise RuntimeError
+        return out["text"],out.get("session_id")
+    if bar is None:return request_reply()
+    if prompt.startswith("医务人员群体评估"):
+        return wait_progress(bar,request_reply,20,94,38,"正在生成群体评估报告")
+    return wait_progress(bar,request_reply,5,95,24,"正在生成评估报告")
+
+def wait_progress(bar,work,start,limit,scale,label):
+    # Only the main thread updates Streamlit. The remote API has no percent signal.
+    from concurrent.futures import ThreadPoolExecutor, wait
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        begin=time.monotonic()
+        job=pool.submit(work)
+        last=-1
+        while True:
+            elapsed=time.monotonic()-begin
+            pct=int(start+(limit-start)*elapsed/(elapsed+scale))
+            if pct!=last:
+                bar.progress(pct,text=f"预计 {pct}% · {label}")
+                last=pct
+            if wait([job],timeout=.2).done:
+                return job.result()
 
 def navigate(dest):
     S.clear()
     S.page=dest
 
 def send(prompt,report=False):
-    bar=st.progress(25,text="25% · 表单校验通过") if report else None
+    bar=st.progress(5,text="预计 5% · 表单校验通过") if report else None
     try:
-        if report:bar.progress(50,text="50% · 正在生成评估报告")
         from contextlib import nullcontext
         with (nullcontext() if report else st.spinner("正在查询指南…")):
-            a,sid=ask(prompt,S.get("sid"))
+            a,sid=ask(prompt,S.get("sid"),bar=bar)
         if report:bar.progress(100,text="100% · 已收到评估回复")
         S.sid=sid
         return a
@@ -263,17 +283,19 @@ def measure(k,label,low,high,errors):
     cast=int if integer else float
     lo,hi=cast(low),cast(high)
     minimum=lo
+    slider_max=150.0 if k in ("weight","weight_kg") else hi
     initial=minimum
     start=1 if integer else (0.01 if k in ("TC","HDL_C","LDL_C","TG","WBC","Urea") else 0.1)
     st.markdown("**"+label+"**")
     left,right=st.columns([2.4,1.1],vertical_alignment="center")
     with left:
-        st.slider(label,minimum,hi,step=start,key="drag_"+k,label_visibility="collapsed",
+        st.slider(label,minimum,slider_max,step=start,key="drag_"+k,label_visibility="collapsed",
                   on_change=move_value,args=(k,),format="%d" if integer else "%.2f")
     with right:
         v=st.number_input(label+" 精确值",value=None,key="exact_"+k,placeholder="未填",step=start,
                           format="%d" if integer else "%.2f",label_visibility="collapsed",
-                          on_change=type_value,args=(k,minimum,hi,initial))
+                          on_change=type_value,args=(k,minimum,slider_max,initial))
+    if v is not None and slider_max<v<=hi:st.caption(f"超过滑块范围，按手动输入的 {v:g} kg 计算。")
     if k=="Urea":st.caption(urea_help)
     if v is not None and not lo<=v<=hi:
         msg=f"本项评估适用年龄为 {lo}～{hi} 岁。" if integer else f"{label}超出模型输入范围（{low}～{high}），请核对数值和单位。"
@@ -420,10 +442,9 @@ def group():
                 if conf["OSS_BUCKET"]!="cmm-screen" or not secret("BAILIAN_APP_ID") or not secret("DASHSCOPE_API_KEY"):
                     st.error("请先配置百炼和匹配技能的私有 OSS。")
                     return
-                bar=st.progress(25,text="25% · 校验通过，正在上传并核对文件")
+                bar=st.progress(3,text="预计 3% · 正在核对文件")
                 stage="OSS 上传及回读"
-                manifest=SignedFileClient(conf).upload(raw,n)
-                bar.progress(50,text="50% · 正在生成群体评估报告")
+                manifest=wait_progress(bar,lambda:SignedFileClient(conf).upload(raw,n),3,20,3,"正在上传并核对文件")
                 stage="百炼应用请求"
                 instructions=("医务人员群体评估。激活 cvd65-three-year，使用 write 将下方 manifest 对象完整写入临时文件。"
                     "在技能目录执行 python3 scripts/web_batch.py < 本次清单文件。禁止将清单直接传给 predict.py。"
@@ -431,9 +452,9 @@ def group():
                     "原样保留 status、skill、horizon、records、valid、rejected、positive、positive_fraction，"
                     "加上 result_url 和 review_url，导出失败对应值填 null。计算失败仅返回 status 和真实 code。"
                     "不要输出签名链接或编造结果。")
-                txt,_=ask(instructions+"\nxyl_batch="+json.dumps({"manifest":manifest},separators=(",",":")))
+                txt,_=ask(instructions+"\nxyl_batch="+json.dumps({"manifest":manifest},separators=(",",":")),bar=bar)
                 stage="批量统计核对"
-                bar.progress(75,text="75% · 正在核对批量统计")
+                bar.progress(97,text="预计 97% · 正在核对批量统计")
                 S.result=(f.file_id,batch_result(txt,n))
                 bar.progress(100,text="100% · 统计结果已核对")
         except Exception as exc:
@@ -525,6 +546,7 @@ div.stButton button:disabled{opacity:.54}
 .st-key-entry0 h3,.st-key-entry1 h3{padding:0}
 .st-key-entry0,.st-key-entry1{height:100%}
 .st-key-residentchat{background:white;border:1px solid #dceae4;padding:18px 24px;border-radius:20px}
+[data-testid=stProgress] [role=progressbar] > div > div{transition:width .45s ease-out,transform .45s ease-out}
 </style>""",unsafe_allow_html=True)
 from base64 import b64decode
 def _illustration():
