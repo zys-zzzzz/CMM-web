@@ -7,7 +7,7 @@ from openpyxl.styles import Font, PatternFill
 
 schema={'fields': ['age', 'systolic', 'diastolic', 'BMI', 'TC', 'HDL_C', 'pulse', 'WC_cm', 'heart_rate', 'WBC', 'Creatinine', 'Urea', 'LDL_C', 'TG', 'temperature', 'left_naked_eye', 'right_naked_eye', 'height_cm', 'weight_kg', 'exercise', 'heart_rhythm', 'exercise_freq', 'diet', 'drink_freq'], 'bounds': {'age': [65, 110], 'systolic': [70, 260], 'diastolic': [30, 150], 'BMI': [10, 80], 'TC': [0.1, 15], 'HDL_C': [0.1, 15], 'pulse': [30, 200], 'WC_cm': [50, 200], 'heart_rate': [30, 200], 'WBC': [2, 20], 'Creatinine': [20, 300], 'Urea': [1, 50], 'LDL_C': [0.1, 15], 'TG': [0.1, 15], 'temperature': [30, 45], 'left_naked_eye': [0.01, 2], 'right_naked_eye': [0.01, 2], 'height_cm': [80, 250], 'weight_kg': [30, 300]}, 'cats': [[0.0, 1.0], [0.0, 1.0], [1.0, 2.0, 3.0, 4.0], [1.0, 2.0, 3.0], [1.0, 2.0, 3.0, 4.0]]}
 fields=schema["fields"]+["baseline_cvd"]
-CVD65_RULES="cvd65-three-year:v1.2:personal-complete:batch-markers-v2"
+CVD65_RULES="cvd65-three-year:v1.2:personal-complete:batch-markers-max7-v3"
 names=dict(zip(fields,"年龄 收缩压 舒张压 BMI 总胆固醇 高密度脂蛋白胆固醇 脉率 腰围 心率 白细胞计数 肌酐 血尿素（UREA） 低密度脂蛋白胆固醇 甘油三酯 体温 左眼裸眼视力 右眼裸眼视力 身高 体重 运动功能 心律 锻炼频率 饮食习惯 饮酒频率 既往心脏疾病或脑卒中记录".split()))
 units=dict(zip(fields,"岁 mmHg mmHg kg/m² mmol/L mmol/L 次/分 cm 次/分 10⁹/L μmol/L mmol/L mmol/L mmol/L ℃ 小数 小数 cm kg".split()))
 options=dict(exercise=(0,"正常 异常"),heart_rhythm=(0,"齐 不齐"),exercise_freq=(1,"每天 每周一次以上 偶尔 不锻炼"),diet=(1,"荤素均衡 荤食为主 素食为主"),drink_freq=(1,"从不 偶尔 经常 每天"),baseline_cvd=(0,"无 有 不清楚"))
@@ -41,7 +41,7 @@ def template():
             dv.add(f"{col}2:{col}10001")
         tip={"age":"必填，65 至 110 周岁；0、横杠或无不能作为年龄","BMI":"可留空；批量预测保留缺失，不由网页补算","baseline_cvd":"必填；无或0为明确无记录，不属于缺失；有、不清楚或留空不能预测","Urea":"请按肾功能报告中的血尿素填写，单位不明时留空核实"}.get(k,"可留空；已填写内容须符合单位和选项，缺失由模型原生处理")
         if k!="baseline_cvd":
-            tip+="。批量识别空白、横杠、无、NA等缺失标记"
+            tip+="。批量每条最多缺失7项预测指标；识别空白、横杠、无、NA等缺失标记"
             tip+="；0为有效编码，不作为缺失" if k in ("exercise","heart_rhythm") else "；0不在本字段有效范围时按缺失处理"
         info.append([i,headers_cn[k],detail,tip])
     for ws in wb:
@@ -120,6 +120,9 @@ def normalize(d, *, mode="personal"):
             if not 10<=out["BMI"]<=80:return None,"请核对身高体重"
         missing=[names[k] for k in fields if out[k] is None]
         if missing:return None,"个人三年预测需完整填写，请补全："+"、".join(missing)
+    if mode=="batch":
+        missing=[names[k] for k in schema["fields"] if out[k] is None]
+        if len(missing)>7:return None,f"本条缺失{len(missing)}项预测指标，最多允许7项，请核对："+"、".join(missing)
     # Batch None becomes an empty CSV cell, not zero, a guessed category, or an imputed number.
     return out,None
 
@@ -238,7 +241,157 @@ def secret(k):
 if not secret("DASHSCOPE_API_KEY") or not secret("BAILIAN_APP_ID"):
     st.warning("百炼尚未配置完整，暂时只能浏览页面。请管理员在 Streamlit Secrets 中设置 DASHSCOPE_API_KEY 和 BAILIAN_APP_ID。")
 
-def ask(prompt,session=None,url=None,bar=None):
+def safe_batch_stage(value):
+    stages={"configuration","application_call","manifest","file_transfer","csv_validation","input_validation","prediction","result_write","response","completed"}
+    return value if isinstance(value,str) and value in stages else None
+
+
+def batch_stage_label(value):
+    return {"configuration":"服务配置","application_call":"百炼应用请求","manifest":"清单读取",
+            "file_transfer":"文件传输及完整性校验","csv_validation":"CSV校验与准备",
+            "input_validation":"评分输入校验","prediction":"评分脚本执行",
+            "result_write":"结果文件写入","response":"返回结果校验","completed":"处理结束"}.get(safe_batch_stage(value),"未取得")
+
+def safe_batch_error_code(value):
+    """Allow fixed script/provider codes only; never echo free-form error messages."""
+    fixed={"INVALID_FIELDS","INVALID_HEADER","INVALID_MODE","BASELINE_CVD_NOT_CONFIRMED_ABSENT",
+           "AGE_REQUIRED","TOO_MANY_MISSING","CHECK_BP","ROW_WIDTH","EMPTY_BATCH","INPUT_OR_ASSET_ERROR",
+           "TRANSFER_MANIFEST_INVALID","TRANSFER_HOST_NOT_CONFIGURED","TRANSFER_SIZE_INVALID",
+           "TRANSFER_RECORDS_INVALID","TRANSFER_HASH_INVALID","TRANSFER_URL_INVALID",
+           "TRANSFER_LINK_EXPIRED_OR_INVALID","TRANSFER_FETCH_FAILED","TRANSFER_ENCODING_INVALID",
+           "TRANSFER_SIZE_MISMATCH","TRANSFER_HASH_MISMATCH","TRANSFER_RECORDS_MISMATCH","TRANSFER_INVALID",
+           "InvalidApiKey","InvalidParameter","InvalidAppId","AccessDenied","Throttling","InternalError",
+           "ModelServiceError","ApplicationNotPublished","InvalidApplicationId","InvalidInput"}
+    fixed.update({"MANIFEST_JSON_INVALID","CSV_FORMAT_INVALID","PREDICTION_RESPONSE_INVALID","PYTHON_EXECUTION_FAILED","PREDICTION_PROCESS_FAILED","WEB_BATCH_RUNTIME_ERROR"})
+    fixed.update("INVALID_"+key for key in fields)
+    fixed.update("REQUIRED_"+key for key in fields)
+    return value if isinstance(value,str) and value in fixed else None
+
+
+def summarize_batch_reply(text):
+    """Return schema-level facts, not raw replies, patient data, URLs, or paths."""
+    summary={"reply_format":"未取得文本","status":"未取得","code_state":"未返回",
+             "code":None,"json_keys":[],"reply_protocol":"未确认","stage":None}
+    if not isinstance(text,str) or not text.strip():
+        return summary
+    try:
+        obj=json.loads(text.strip())
+    except (ValueError,TypeError):
+        blocks=re.findall(r"```(?:json)?\s*(.*?)```",text,re.I|re.S)
+        try:
+            obj=json.loads(blocks[0]) if len(blocks)==1 else None
+        except (ValueError,TypeError):
+            obj=None
+        if obj is None:
+            summary["reply_format"]="非约定JSON文本"
+            return summary
+    if not isinstance(obj,dict):
+        summary["reply_format"]="JSON数组" if isinstance(obj,list) else "JSON标量"
+        return summary
+    summary["reply_format"]="JSON对象"
+    summary["stage"]=safe_batch_stage(obj.get("stage"))
+    visible=("status","code","skill","horizon","records","valid","rejected","positive","positive_fraction",
+             "result_url","stage","exception_type","row_number","topics","sources","output","result","summary","data","error","message","success")
+    summary["json_keys"]=[key for key in visible if key in obj]
+    states={"completed","no_valid_rows","error","unavailable","failed","success","ok","pending","running",
+            "incomplete","cancelled","requires_action","rejected"}
+    summary["status"]=obj["status"] if isinstance(obj.get("status"),str) and obj["status"] in states else (
+        "未返回status" if "status" not in obj else "status为空或非约定值")
+    if "code" in obj:
+        summary["code"]=safe_batch_error_code(obj["code"])
+        summary["code_state"]="已识别" if summary["code"] else "存在但为空或未识别，不展示原值"
+    if "topics" in obj or "sources" in obj:
+        summary["reply_protocol"]="健康建议字段"
+    elif any(key in obj for key in ("records","valid","rejected","positive")):
+        summary["reply_protocol"]="批量评分字段"
+    elif any(key in obj for key in ("output","result","summary","data")):
+        summary["reply_protocol"]="带外层包装的字段"
+    return summary
+
+
+def summarize_batch_tool_events(output):
+    """Keep only native web_batch tool status/code/exit-code metadata."""
+    result={"tool_seen":False,"tool_status":"未取得","tool_code":None,"tool_exit_code":None,"tool_stage":None}
+    thoughts=output.get("thoughts") if isinstance(output,dict) else None
+    if not isinstance(thoughts,list):
+        return result
+
+    def result_objects(value,depth=0):
+        if depth>5:
+            return
+        if isinstance(value,str):
+            if len(value)>200000:
+                return
+            try:
+                parsed=json.loads(value.strip())
+            except ValueError:
+                parsed=None
+                for line in reversed(value.splitlines()[-8:]):
+                    try:
+                        candidate=json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(candidate,dict):
+                        parsed=candidate
+                        break
+            if isinstance(parsed,(dict,list)):
+                yield from result_objects(parsed,depth+1)
+        elif isinstance(value,dict):
+            yield value
+            for key in ("stdout","output","result","content","text","data"):
+                if key in value:
+                    yield from result_objects(value[key],depth+1)
+        elif isinstance(value,list):
+            for item in value[:20]:
+                yield from result_objects(item,depth+1)
+
+    for event in thoughts[-100:]:
+        if not isinstance(event,dict):
+            continue
+        action=event.get("action_input")
+        if isinstance(action,(dict,list)):
+            action=json.dumps(action,ensure_ascii=False)
+        name=event.get("action_name")
+        if not isinstance(action,str) or "web_batch.py" not in action or not isinstance(name,str) or "bash" not in name.lower():
+            continue
+        result["tool_seen"]=True
+        for obj in result_objects(event.get("observation")):
+            code=obj.get("exit_code",obj.get("exitCode"))
+            if type(code) is int and -255<=code<=255:
+                result["tool_exit_code"]=code
+            if obj.get("status") in ("completed","no_valid_rows","error"):
+                if obj["status"] in ("completed","no_valid_rows") and (obj.get("skill")!="cvd65-three-year" or obj.get("horizon")!=3):
+                    continue
+                result["tool_status"]=obj["status"]
+                result["tool_stage"]=safe_batch_stage(obj.get("stage"))
+                result["tool_code"]=safe_batch_error_code(obj.get("code"))
+    return result
+
+
+def show_batch_diagnostics(diagnostic):
+    """Render a strict allowlist; never render the native response or tool logs."""
+    allowed={"Request ID":diagnostic.get("request_id") or "未取得",
+             "API返回错误码":diagnostic.get("api_code") or "未取得",
+             "模型结束原因":diagnostic.get("finish_reason") or "未取得",
+             "最终回复格式":diagnostic.get("reply_format","未取得"),
+             "最终回复状态":diagnostic.get("status","未取得"),
+             "最终回复携带阶段":batch_stage_label(diagnostic.get("stage")),
+             "当前检出阶段":batch_stage_label(diagnostic.get("detected_stage")),
+             "错误码情况":diagnostic.get("code_state","未返回"),
+             "可识别错误码":diagnostic.get("code") or "未取得",
+             "可识别的JSON字段":diagnostic.get("json_keys",[]),
+             "返回字段类型":diagnostic.get("reply_protocol","未确认"),
+             "是否取得web_batch工具事件":bool(diagnostic.get("tool_seen")),
+             "web_batch工具状态":diagnostic.get("tool_status","未取得"),
+             "web_batch工具阶段":batch_stage_label(diagnostic.get("tool_stage")),
+             "web_batch工具错误码":diagnostic.get("tool_code") or "未取得",
+             "web_batch工具退出码":diagnostic.get("tool_exit_code")}
+    with st.expander("百炼响应诊断摘要（不含体检数据）",expanded=True):
+        st.code(json.dumps(allowed,ensure_ascii=False,indent=2),language="json")
+        st.caption("请仅提供这份摘要。未取得工具事件不等于工具没有执行；摘要不会把未完成结果改成成功。")
+
+
+def ask(prompt,session=None,url=None,bar=None,diagnostic=None):
     key=secret("DASHSCOPE_API_KEY")
     app=secret("BAILIAN_APP_ID")
     if not key or not re.fullmatch("[a-zA-Z0-9_-]+",app):
@@ -248,10 +401,22 @@ def ask(prompt,session=None,url=None,bar=None):
     if url:data["file_list"]=[url]
     headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"}
     if secret("DASHSCOPE_WORKSPACE_ID"):headers["X-DashScope-WorkSpace"]=secret("DASHSCOPE_WORKSPACE_ID")
-    req=urllib.request.Request("https://dashscope.aliyuncs.com/api/v1/apps/"+app+"/completion",json.dumps({"input":data,"parameters":{}}).encode(),headers)
+    req=urllib.request.Request("https://dashscope.aliyuncs.com/api/v1/apps/"+app+"/completion",json.dumps({"input":data,"parameters":{"has_thoughts":True} if diagnostic is not None else {}}).encode(),headers)
     def request_reply():
         with urllib.request.urlopen(req,timeout=300) as resp:
-            out=json.load(resp)["output"]
+            envelope=json.load(resp)
+            if diagnostic is not None and isinstance(envelope,dict):
+                rid=envelope.get("request_id") or resp.headers.get("x-request-id")
+                if isinstance(rid,str) and re.fullmatch(r"(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})",rid):
+                    diagnostic["request_id"]=rid
+                diagnostic["api_code"]=safe_batch_error_code(envelope.get("code"))
+            out=envelope["output"]
+        if diagnostic is not None and isinstance(out,dict):
+            finish=out.get("finish_reason")
+            if finish in ("stop","length","tool_calls","function_call","content_filter","sensitive","interrupted"):
+                diagnostic["finish_reason"]=finish
+            diagnostic.update(summarize_batch_reply(out.get("text")))
+            diagnostic.update(summarize_batch_tool_events(out))
         if not out.get("text"):raise RuntimeError
         return out["text"],out.get("session_id")
     if bar is None:return request_reply()
@@ -756,46 +921,56 @@ def personal(short):
     chat()
 
 class BatchError(Exception):
-    pass
+    def __init__(self,message,*,stage=None):
+        super().__init__(message)
+        self.stage=safe_batch_stage(stage)
 
-def batch_result(txt,n):
-    # Never display the raw model response or the signed input URL.
-    text=txt.strip()
+def batch_result(txt, n):
+    text = txt.strip()
     try:
-        obj=json.loads(text)
+        obj = json.loads(text)
     except json.JSONDecodeError:
-        blocks=re.findall(r"```(?:json)?\s*(.*?)```",text,re.I|re.S)
-        if len(blocks)!=1:
-            raise BatchError("百炼未返回约定的统计表。请检查已发布的网页提示词和三年技能中的 scripts/web_batch.py。")
-        try:obj=json.loads(blocks[0])
-        except json.JSONDecodeError:raise BatchError("百炼返回的统计格式不完整，请核对工具执行记录。")
-    if not isinstance(obj,dict):raise BatchError("百炼未返回单一统计对象。")
-    if obj.get("status")=="no_valid_rows":
-        # 无有效预测时允许保留真实复核链接；不补造统计，也不进行风险分层。
-        if (obj.get("skill") is not None and obj["skill"]!="cvd65-three-year") or (obj.get("horizon") is not None and obj["horizon"]!=3):
-            raise BatchError("返回的技能名称或预测年限不匹配，请核对三年预测技能。")
-        for key,expected in [("records",n),("valid",0),("rejected",n),("positive",0)]:
-            if obj.get(key) is not None and (type(obj[key]) is not int or obj[key]!=expected):
-                raise BatchError("无有效记录状态与返回统计不一致，已停止展示。")
-        fraction=obj.get("positive_fraction")
-        if fraction is not None and (type(fraction) not in (int,float) or not math.isfinite(fraction) or fraction!=0):
-            raise BatchError("无有效记录时的比例字段无法核对，已停止展示。")
-        for key in ("result_url",):
-            if key in obj and obj[key] is not None and not isinstance(obj[key],str):
-                raise BatchError("结果文件链接格式无法核对。")
+        blocks = re.findall('```(?:json)?\\s*(.*?)```', text, re.I | re.S)
+        if len(blocks) != 1:
+            raise BatchError('百炼未返回约定的统计表。请检查已发布的网页提示词和三年技能中的 scripts/web_batch.py。', stage='response')
+        try:
+            obj = json.loads(blocks[0])
+        except json.JSONDecodeError:
+            raise BatchError('百炼返回的统计格式不完整，请核对工具执行记录。', stage='response')
+    if not isinstance(obj, dict):
+        raise BatchError('百炼未返回单一统计对象。', stage='response')
+    if obj.get('status') == 'no_valid_rows':
+        if obj.get('skill') is not None and obj['skill'] != 'cvd65-three-year' or (obj.get('horizon') is not None and obj['horizon'] != 3):
+            raise BatchError('返回的技能名称或预测年限不匹配，请核对三年预测技能。', stage='response')
+        for key, expected in [('records', n), ('valid', 0), ('rejected', n), ('positive', 0)]:
+            if obj.get(key) is not None and (type(obj[key]) is not int or obj[key] != expected):
+                raise BatchError('无有效记录状态与返回统计不一致，已停止展示。', stage='response')
+        fraction = obj.get('positive_fraction')
+        if fraction is not None and (type(fraction) not in (int, float) or not math.isfinite(fraction) or fraction != 0):
+            raise BatchError('无有效记录时的比例字段无法核对，已停止展示。', stage='response')
+        for key in ('result_url',):
+            if key in obj and obj[key] is not None and (not isinstance(obj[key], str)):
+                raise BatchError('结果文件链接格式无法核对。', stage='response')
         return obj
-    if obj.get("status")!="completed":
-        code=str(obj.get("code",""))
-        if not re.fullmatch("[A-Z][A-Z0-9_]{1,70}",code):code="未提供错误码"
-        raise BatchError("三年预测技能未确认完成（"+code+"）。请核对百炼工具调用记录。")
-    if obj.get("skill")!="cvd65-three-year" or obj.get("horizon")!=3:
-        raise BatchError("返回的技能名称或预测年限缺失或不匹配，请核对三年预测技能。")
-    total,g,b,p=[obj.get(k) for k in ["records","valid","rejected","positive"]]
-    if not all(type(v)==int for v in (total,g,b,p)) or not (total==n==g+b and b>=0 and 0<=p<=g and g>0):
-        raise BatchError("百炼统计人数缺失或与上传记录数不符，已停止展示。")
-    f=obj.get("positive_fraction")
-    if type(f) not in (int,float) or not math.isfinite(f) or not 0<=f<=1 or abs(p/g-f)>.0001:
-        raise BatchError("高风险比例与记录数无法核对。请检查技能返回的 positive_fraction。")
+    if obj.get('status') != 'completed':
+        if 'topics' in obj or 'sources' in obj:
+            raise BatchError('本次批量评分收到了健康建议格式的回复，尚未取得可核对的评分统计。请检查已发布的任务分支。', stage='response')
+        code = safe_batch_error_code(obj.get('code'))
+        if code:
+            raise BatchError('百炼返回错误码：' + code + '。本次预测未确认完成，请查看下方诊断摘要。', stage=safe_batch_stage(obj.get('stage')) or 'response')
+        if 'status' not in obj:
+            raise BatchError('百炼最终JSON缺少顶层status，无法确认评分完成。请查看下方诊断摘要。', stage='response')
+        if obj.get('status') == 'error':
+            raise BatchError('百炼最终回复为status=error，但没有可识别的错误码。请查看下方诊断摘要，暂不能确定脚本失败原因。', stage='response')
+        raise BatchError('百炼最终回复状态不符合批量评分协议，尚未确认评分完成。请查看下方诊断摘要。', stage='response')
+    if obj.get('skill') != 'cvd65-three-year' or obj.get('horizon') != 3:
+        raise BatchError('返回的技能名称或预测年限缺失或不匹配，请核对三年预测技能。', stage='response')
+    total, g, b, p = [obj.get(k) for k in ['records', 'valid', 'rejected', 'positive']]
+    if not all((type(v) == int for v in (total, g, b, p))) or not (total == n == g + b and b >= 0 and (0 <= p <= g) and (g > 0)):
+        raise BatchError('百炼统计人数缺失或与上传记录数不符，已停止展示。', stage='response')
+    f = obj.get('positive_fraction')
+    if type(f) not in (int, float) or not math.isfinite(f) or (not 0 <= f <= 1) or (abs(p / g - f) > 0.0001):
+        raise BatchError('高风险比例与记录数无法核对。请检查技能返回的 positive_fraction。', stage='response')
     return obj
 
 class BatchAdviceError(ValueError):
@@ -1147,7 +1322,7 @@ def group():
         "下载批量导入模板", template(), "心有灵析_三年预测.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
-    st.caption("请按第二张工作表的说明填写，分类项可直接下拉选择。上传 Excel 第一张表或 UTF-8 CSV，勿包含身份信息。年龄和既往心脏疾病／脑卒中记录必填，其余预测指标允许留空。也可识别横杠、无、NA等缺失标记；0按字段处理：运动功能、心律的0及既往记录的无／0保留原含义。饮酒从不用从不，不能用无代替。")
+    st.caption("请按第二张工作表的说明填写，分类项可直接下拉选择。上传 Excel 第一张表或 UTF-8 CSV，勿包含身份信息。年龄和既往心脏疾病／脑卒中记录必填，其余预测指标可留空，但每条最多缺失7项。也可识别横杠、无、NA等缺失标记；0按字段处理：运动功能、心律的0及既往记录的无／0保留原含义。饮酒从不用从不，不能用无代替。")
     f = st.file_uploader("请上传填写后的体检表", type=["xlsx", "csv"], key="group_file_uploader")
     if f is None:
         for key in ("result", "_group_file_id", "_group_exports"):
@@ -1181,6 +1356,7 @@ def group():
         S.pop("_group_exports", None)
         stage = "上传配置"
         bar = None
+        diagnostic = {}
         try:
             with st.container():
                 conf = {k: secret(k) for k in ("OSS_BUCKET", "OSS_ENDPOINT", "OSS_ACCESS_KEY_ID", "OSS_ACCESS_KEY_SECRET")}
@@ -1192,7 +1368,7 @@ def group():
                 manifest = wait_progress(bar, lambda: SignedFileClient(conf).upload(raw, n), 3, 20, 3, "正在上传并核对文件")
                 stage = "百炼应用请求"
                 instructions = (
-                    "医务人员群体评估。本次入口为group，仅执行当前发布的cvd65-three-year输入规则修订版（基于V1.2模型）未来三年预测。批量允许预测指标缺失，年龄和baseline_cvd资格字段仍必须核实；缺失标记按字段规则转换，保留CSV空值；技能以内部None沿原模型树的缺失默认分支计算，不强行将NaN塞入树比较。0若为合法分类编码必须保留，baseline_cvd的无或0表示明确无既往记录。不执行旧版缺失超过7项拒算或统计插补，不以0、均值、中位数或正常分类代填，也不替批量输入补算空白BMI。若V1.2脚本尚未适配，报告实际失败，不绕过或改写脚本。"
+                    "医务人员群体评估。本次入口为group，仅执行当前发布的cvd65-three-year输入规则修订版（基于V1.2模型）未来三年预测。本次请求对象仅为xyl_batch，必须走批量评分分支，不能返回xyl_batch_advice的topics、sources或unavailable。批量每条最多允许7项预测指标缺失，年龄和baseline_cvd资格字段仍必须核实；缺失标记按字段规则转换，保留CSV空值；技能以内部None沿原模型树的缺失默认分支计算，不强行将NaN塞入树比较。0若为合法分类编码必须保留，baseline_cvd的无或0表示明确无既往记录。超过7项由网页和技能一致拒算，不执行统计插补，不以0、均值、中位数或正常分类代填，也不替批量输入补算空白BMI。若V1.2脚本尚未适配，报告实际失败，不绕过或改写脚本。"
                     "先激活技能并读取SKILL.md及网页群体说明，用write将本次manifest原样写入独立临时JSON文件，"
                     "在技能目录用bash执行python3 scripts/web_batch.py < 本次清单文件。不得将签名地址或清单直接传给predict.py。"
                     "模型不得自行读取、打印或概述逐人内容，指定评分脚本可按既定流程处理本次文件。"
@@ -1204,9 +1380,10 @@ def group():
                     "网页程序将直接读取原始结果CSV的row_number、status、screen_positive，"
                     "将screen_positive的True显示为高风险、False显示为低风险，模型不要重新计算或改写概率、阈值或逐行结果。"
                     "no_valid_rows保持真实状态，不改成completed，不解释为零风险，不补造统计；有实际result_file时可导出result_url，否则为null。"
-                    "计算失败仅返回status=error及真实code，没有真实错误码不编造。不得输出输入签名地址、内部路径或其他任务链接。"
+                    "计算失败返回status=error、脚本真实code及脚本实际stage；没有真实字段不编造。网页仅需导出result_file一份文件，不生成或导出review_file。健康建议由后续独立请求生成，本次不检索指南。不得输出输入签名地址、内部路径或其他任务链接。"
                 )
-                txt, _ = ask(instructions + "\nxyl_batch=" + json.dumps({"manifest": manifest}, separators=(",", ":")), bar=bar)
+                txt, _ = ask(instructions + "\nxyl_batch=" + json.dumps({"manifest": manifest}, separators=(",", ":")), bar=bar, diagnostic=diagnostic)
+                diagnostic.update(summarize_batch_reply(txt))
                 stage = "批量统计核对"
                 bar.progress(97, text="预计 97% · 正在核对批量统计")
                 S.result = (f.file_id, batch_result(txt, n))
@@ -1226,7 +1403,14 @@ def group():
                 detail = "无法连接服务，请核对网络。"
             else:
                 detail = "未得到可核实的响应（" + type(exc).__name__ + "）。"
-            st.error(stage + "未通过。" + detail)
+            detected=getattr(exc,"stage",None) if isinstance(exc,BatchError) else None
+            if detected is None:
+                detected={"上传配置":"configuration","OSS 上传及回读":"file_transfer","百炼应用请求":"application_call","批量统计核对":"response"}.get(stage)
+            diagnostic["detected_stage"]=detected
+            label=batch_stage_label(detected) if detected else stage
+            st.error(label + "未通过。" + detail)
+            if stage in ("百炼应用请求","批量统计核对"):
+                show_batch_diagnostics(diagnostic)
     if not S.get("result") or S.result[0] != f.file_id:
         return
     r = S.result[1]
