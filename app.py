@@ -1850,7 +1850,7 @@ def batch_assessment_frame(source_frame, result_frame, summary):
 
 def personal(short):
     if S.get("_cvd65_personal_rules")!=CVD65_RULES:
-        for key in ("answer","sid","chat","_personal_pdf","last_inputs"):
+        for key in ("answer","sid","chat","_personal_pdf","last_inputs","_personal_missing_form"):
             S.pop(key,None)
         S["_cvd65_personal_rules"]=CVD65_RULES
     errors=[]
@@ -1858,6 +1858,7 @@ def personal(short):
     with st.container(border=True):
         d={}
         if short:
+            labels={"age":"年龄","height":"身高","weight":"体重","gender":"性别"}
             st.subheader("基本资料")
             d["age"]=measure("age","年龄（岁）",40,110,errors)
             a,b=st.columns(2)
@@ -1870,15 +1871,17 @@ def personal(short):
               ("chestpain","是否有过胸痛",0,"否 是"),("smoking","吸烟情况",1,"目前吸烟 从不吸烟 已戒烟"),
               ("drinking","饮酒情况",1,"目前饮酒 从不饮酒 已戒酒"),("exercise","是否规律锻炼",0,"否 是"),
               ("sleep","每天睡眠时间",1,"不足6小时 6至8小时 超过8小时")]):
+                labels[k]=label
                 if i%2==0:cols=st.columns(2)
                 with cols[i%2]:d[k]=choice(label,start,opts,k)
         else:
+            labels=names
             d["baseline_cvd"]=choice(names["baseline_cvd"],*options["baseline_cvd"],"history")
             if d["baseline_cvd"] in (1,2):
                 msg="已有心脏疾病或脑卒中记录，本模型不适用。" if d["baseline_cvd"]==1 else "请先核实既往心脏疾病和脑卒中记录，再进行三年预测。"
                 errors.append(msg)
                 st.warning(msg)
-            st.caption("仅适用于基线无心脏疾病及脑卒中记录者。个人三年预测须完整填写全部体检项目，BMI由身高、体重自动计算；资料缺失请先核实或补充，不要猜填。")
+            st.caption("仅适用于基线无心脏疾病及脑卒中记录者。个人未来预测须完整填写全部体检项目，BMI由身高、体重自动计算；资料缺失请先核实或补充，不要猜填。")
             for title,keys in [("体格检查","age height_cm weight_kg WC_cm systolic diastolic pulse heart_rate temperature"),("裸眼视力","left_naked_eye right_naked_eye"),("检验指标","TC HDL_C LDL_C TG WBC Creatinine Urea"),("身体功能与生活方式","exercise heart_rhythm exercise_freq diet drink_freq")]:
                 st.subheader(title)
                 if title=="裸眼视力":
@@ -1903,29 +1906,38 @@ def personal(short):
                                     errors.append("计算出的 BMI 超出模型范围，请核对身高、体重及单位。")
                                     st.error(errors[-1])
                                 else:st.caption(f"自动计算 BMI　{bmi:.2f} kg/m²")
-                        if k in eyes and d[k] is not None:
+                        if k in eyes and d[k] is not None and str(d[k]).strip():
                             try:
                                 eye=float(d[k])
                                 if not (eye in vision or 0.01<=eye<=2):raise ValueError
                             except ValueError:
-                                errors.append("请核对裸眼视力，五分制可选 4.0～5.3 的一位小数。")
+                                errors.append(f"请核对{names[k]}，五分制可选 4.0～5.3 的一位小数。")
                                 st.error(errors[-1])
             d["BMI"]=None
-            missing=[names[k] for k in fields if k!="BMI" and (d.get(k) is None or str(d[k]).strip()=="")]
-            if missing:
-                errors.append("个人三年预测须完整填写，请补全："+"、".join(missing))
-                st.warning(errors[-1])
         st.caption("提交后将本次评估数据发送至百炼。结果用于研究性复核，不能据此确诊。")
         if S.get("last_inputs")!=d:
             for key in ("answer","sid","chat","_personal_pdf"):S.pop(key,None)
             S.last_inputs=d.copy()
-        if errors:st.warning("请先处理上方提示，当前无法提交评估。")
         go=st.button("生成评估报告",type="primary",width="stretch",disabled=bool(errors))
-    if go:
+        # A first click starts missing-field feedback. Edits refresh only that
+        # feedback, never a report request. Navigation and clearing reset it.
+        form="自测" if short else "预测"
+        missing=[]
+        if go or S.get("_personal_missing_form")==form:
+            if short or d["baseline_cvd"] not in (1,2):
+                # Use screen order. BMI is derived and a valid zero is a real answer.
+                missing=[labels[k] for k,v in d.items() if k!="BMI" and
+                         (v is None or (isinstance(v,str) and not v.strip()))]
+            if missing:
+                S["_personal_missing_form"]=form
+                count=f"还有 {len(missing)} 项未填写，" if len(missing)>1 else ""
+                st.warning(count+"请补填"+"、".join(missing)+"。")
+            else:
+                S.pop("_personal_missing_form",None)
+    if go and not errors and not missing:
         for k in ["answer","sid","chat","_personal_pdf"]:S.pop(k,None)
-        if short:
-            err="请核实并填写全部12项信息" if None in d.values() else None
-        else:d,err=normalize(d,mode="personal")
+        err=None
+        if not short:d,err=normalize(d,mode="personal")
         if err:st.warning(err)
         else:
             payload={"skill":"bijie-cvd-assessment" if short else "cvd65-three-year","data":d}
@@ -2588,16 +2600,19 @@ def _present_response(answer,evidence,report=False):
 
 
 def _advice_attempts(payload, request_fn=None, config=None, pause=None, *,
-                     defer_400=False, resume=None):
+                     defer_400=False, resume=None, defer_wait=False):
     """One budget of three calls across initial generation and any isolated recovery."""
     pause=pause or time.sleep
     previous=resume or {}
     history=list(previous.get("diagnostics",()))
     start=previous.get("attempts",0)
-    why=""
+    why=previous.get("previous_error","")
     delay=previous.get("delay",0.0)
     for index in range(start,3):
         if delay:
+            if defer_wait:
+                return dict(status="waiting",attempts=index,delay=delay,diagnostics=history,
+                            previous_error=why)
             pause(delay)
         delay=0.8*(2**index)
         problem=None
@@ -2644,10 +2659,12 @@ def _advice_attempts(payload, request_fn=None, config=None, pause=None, *,
 
 def batch_advice_generate(frame,cache,progress=None,retry_failed=False,request_fn=None,
                           *,numbers=None,batch=None,pause=None):
-    """Up to two requests at a time. A retry never advances the counter twice."""
+    """Parallelise independent rows only. Each row has one attempt in flight at most."""
+    import heapq
+    from collections import deque
     from concurrent.futures import ThreadPoolExecutor,wait,FIRST_COMPLETED
     selected=range(1,len(frame)+1) if numbers is None else numbers
-    pending=[]
+    pending=deque()
     success=failed=skipped=0
     labels=frame["评估结果"].tolist()
     ids=frame[ID_LABEL].tolist()
@@ -2683,8 +2700,20 @@ def batch_advice_generate(frame,cache,progress=None,retry_failed=False,request_f
     total=done+len(pending)
     if progress:
         progress(done,total)
-    todo=iter(pending)
-    deferred=[]
+    # Only the Streamlit thread reads configuration and touches the cache.
+    # The worker ceiling never becomes a generation parameter.
+    try:
+        configured=secret("CVD65_ADVICE_WORKERS") if request_fn is None else os.getenv("CVD65_ADVICE_WORKERS")
+        ceiling=min(4,max(1,int(configured or 4)))
+    except (TypeError,ValueError,OverflowError):
+        ceiling=4
+    limit=ceiling
+    cooldown=0.0
+    limited_until=0.0
+    good=0
+    waiting=[]                 # (monotonic deadline, row number, fingerprint, retry state)
+    isolated=[]                # HTTP 400 replay is still serialized after the first pass
+    running={}
     def finish(n,fp,item):
         nonlocal success,failed,done
         item["fingerprint"]=fp
@@ -2692,48 +2721,91 @@ def batch_advice_generate(frame,cache,progress=None,retry_failed=False,request_f
         success+=item["status"]=="completed"
         failed+=item["status"]=="failed"
         done+=1
-        if progress: progress(done,total)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        running={}
-        def next_request():
-            nonlocal done,failed
-            for n in todo:
-                try:
-                    payload,fp=prepare_one(n)
-                except (BatchAdviceError,TypeError,ValueError,KeyError):
-                    cache[n]={"status":"failed","text":"","message":"这条体检记录未通过建议生成前的核对。"}
-                    done+=1
-                    failed+=1
-                    if progress: progress(done,total)
+        if progress:
+            progress(done,total)
+
+    def checked(n,old_fp=None):
+        try:
+            payload,fp=prepare_one(n)
+            if old_fp is not None and old_fp!=fp:
+                raise BatchAdviceError("体检记录已改变。")
+            return payload,fp
+        except (BatchAdviceError,TypeError,ValueError,KeyError):
+            why=("体检记录已改变，请重新核对。" if old_fp is not None else
+                 "这条体检记录未通过建议生成前的核对。")
+            finish(n,old_fp or "",dict(status="failed",text="",message=why))
+            return None
+
+    with ThreadPoolExecutor(max_workers=ceiling) as pool:
+        while pending or waiting or running:
+            now=time.monotonic()
+            while len(running)<limit and now>=cooldown:
+                if waiting and waiting[0][0]<=now:
+                    _,n,old_fp,state=heapq.heappop(waiting)
+                elif pending:
+                    n,old_fp,state=pending.popleft(),None,None
+                else:
+                    break
+                prepared=checked(n,old_fp)
+                if prepared is None:
                     continue
-                future=pool.submit(_advice_attempts,payload,request_fn,config,pause,defer_400=True)
-                running[future]=(n,fp)
-                break
-        next_request()
-        next_request()
-        while running:
-            finished,_=wait(running,timeout=.35,return_when=FIRST_COMPLETED)
+                payload,fp=prepared
+                task=pool.submit(_advice_attempts,payload,request_fn,config,pause,
+                                 defer_400=True,resume=state,defer_wait=True)
+                running[task]=(n,fp)
+            now=time.monotonic()
+            delay=0.35
+            if len(running)<limit and (pending or waiting):
+                next_time=now if pending else waiting[0][0]
+                delay=min(delay,max(0.001,max(next_time,cooldown)-now))
+            if not running:
+                if pending or waiting:
+                    time.sleep(delay)
+                continue
+            finished,_=wait(running,timeout=delay,return_when=FIRST_COMPLETED)
             for job in finished:
                 n,fp=running.pop(job)
                 item=job.result()
-                if item["status"]=="deferred":
-                    # Do not commit, count or display a failure before the last attempt.
-                    deferred.append((n,fp,item))
+                now=time.monotonic()
+                history=item.get("diagnostics") or []
+                recent=history[-1] if history else {}
+                # Count a throttle at the attempt on which it occurred, never again
+                # when the same row subsequently succeeds. Already active calls finish.
+                throttled=(recent.get("kind")=="limit" and recent.get("attempt")==item["attempts"])
+                if throttled:
+                    if now>=cooldown:
+                        limit=max(1,limit//2)
+                    good=0
+                    if pause is None:
+                        cooldown=max(cooldown,now+item.get("delay",0.8))
+                        limited_until=cooldown+15
+                elif item["status"]=="completed" and limit<ceiling and now>=cooldown:
+                    good+=1
+                    if good>=max(4,limit*2) and now>=limited_until:
+                        limit+=1
+                        good=0
+                if item["status"] in ("waiting","deferred"):
+                    # Keep the original retry budget and its prompt category, but let
+                    # other residents use the worker during the backoff interval.
+                    backoff=item.pop("delay")
+                    if pause is not None:
+                        pause(backoff)
+                        backoff=0.0
+                    target=isolated if item["status"]=="deferred" else waiting
+                    heapq.heappush(target,(now+backoff,n,fp,item))
                 else:
                     finish(n,fp,item)
-                next_request()
-        # Wait until other requests have finished. Rebuild only the affected row,
-        # ensure it is still the same one and make an independent, isolated call.
-        for n,fp,prior in deferred:
-            try:
-                payload,current=prepare_one(n)
-                if current!=fp:
-                    raise BatchAdviceError("体检记录已改变。")
-            except (BatchAdviceError,TypeError,ValueError,KeyError):
-                finish(n,fp,dict(status="failed",text="",message="体检记录已改变，请重新核对。"))
+        while isolated:
+            due,n,old_fp,state=heapq.heappop(isolated)
+            prepared=checked(n,old_fp)
+            if prepared is None:
                 continue
-            future=pool.submit(_advice_attempts,payload,request_fn,config,pause,resume=prior)
-            finish(n,fp,future.result())
+            payload,fp=prepared
+            # Time spent on other rows has already satisfied all or part of the delay.
+            state["delay"]=max(0.0,max(due,cooldown)-time.monotonic())
+            task=pool.submit(_advice_attempts,payload,request_fn,config,pause,resume=state)
+            finish(n,fp,task.result())
+
     return frame,dict(completed=success,failed=failed,skipped=skipped,total=total)
 
 def batch_advice_pdf(text,identifier):
@@ -2882,6 +2954,10 @@ def batch_advice_status(exports):
                 st.caption(msg)
         elif not exports.get("advice_job_error"):
             st.success(f"已生成 {count} 份个性化健康建议 PDF。")
+        reused=sum(cache.get(n,{}).get("attempts")==0 and cache.get(n,{}).get("status")=="completed"
+                   for n in selected)
+        if reused:
+            st.caption(f"本次沿用同一文件中已核验的 {reused} 条建议。重新上传文件可重新生成。")
         _advice_request_details(cache,selected,b)
     if exports.get("advice_job_error") or (summary and (summary["failed"] or exports.get("advice_pdf_failed"))):
         if st.button("重试未生成的健康建议",key="group_retry_advice"):
@@ -3056,8 +3132,21 @@ def group():
     location=("风险评分在应用服务器内完成。" if engine=="local" else "仅将通过校验的 25 项模型输入经私有 OSS 传至百炼评分。")
     st.caption(location+"健康建议由百炼逐条生成，不提交档案号或原始整表。请在已获授权的环境中使用。")
     token=S["_group_file_id"]
+    # Scope completed advice to this active upload and this application only.
+    # _reset_upload drops both maps when the upload changes or is removed.
+    scope=(token,str(secret("BAILIAN_APP_ID") or "").strip(),str(secret("DASHSCOPE_WORKSPACE_ID") or "").strip())
     if st.button("批量计算",type="primary",key="group_calculate"):
-        S.pop("_group_exports",None)
+        prior=S.pop("_group_exports",None)
+        S.pop("_group_cache",None)
+        if prior and prior.get("advice_scope")==scope and prior.get("batch") is b:
+            # Never cache a failure as a successful answer. The scheduler also
+            # compares the original row's ID, facts, missing values and risk result.
+            keep={n:dict(status="completed",text=item["text"],fingerprint=item["fingerprint"],attempts=0)
+                  for n,item in prior.get("advice_cache",{}).items()
+                  if item.get("status")=="completed" and item.get("fingerprint") and item.get("text")}
+            if keep:
+                S["_group_cache"]=(scope,keep)
+        del prior
         S.pop("_group_remote",None)
         S.pop("result",None)
         bar=st.progress(0,text="正在核对模型输入…")
@@ -3128,11 +3217,14 @@ def group():
         try:
             output=batch_source_frame(b)
             output["评估结果"]=labels
+            saved=S.get("_group_cache")
+            reuse=saved[1] if saved and saved[0]==scope else {}
             exports={"base_frame":output,"batch":b,"eligible":[i for i,x in enumerate(labels,1) if x],
-                     "advice_cache":{},"csv":batch_result_csv(output)}
+                     "advice_cache":reuse,"advice_scope":scope,"csv":batch_result_csv(output)}
             exports["excel"]=batch_result_excel(output,b,lambda p:bar.progress(
                 p,text=f"正在整理 Excel 结果 · {p:.0%}"))
             S["_group_exports"]=exports
+            S.pop("_group_cache",None)
         except Exception:
             st.error("结果文件准备失败，已保留本次预测。可重新整理，无需再次评分。")
             st.button("重新整理下载文件",key="retry_export")
@@ -6582,7 +6674,7 @@ elif page=="群体":
     a,b=st.columns([2,1])
     a.button("←  心有灵析首页",on_click=navigate,args=("首页",))
     b.button("清空本次信息",on_click=navigate,args=(page,))
-titles={"首页":("心有灵析","中老年心血管健康评估与管理"),"居民":("居民健康服务","选择自测方式，或直接咨询健康管理问题。"),"群体":("批量心血管风险预测","医务人员专用 · 评估65岁及以上居民未来心血管疾病发生风险。"),"自测":(resident_titles["自测"],"了解当前心血管健康状况。"),"预测":(resident_titles["预测"],"评估未来三年内首次记录心脏疾病或脑卒中的可能性。")}
+titles={"首页":("心有灵析","中老年心血管健康评估与管理"),"居民":("居民健康服务","选择自测方式，或直接咨询健康管理问题。"),"群体":("批量心血管风险预测","医务人员专用 · 评估65岁及以上居民未来心血管疾病发生风险。"),"自测":(resident_titles["自测"],"了解当前心血管健康状况。"),"预测":(resident_titles["预测"],"")}
 t,sub=titles[page]
 if page=="首页":
     left,right=st.columns([1.12,1],gap="large")
@@ -6608,7 +6700,8 @@ elif page=="居民":
     with st.container(key="residentchat"):
         chat()
 else:
-    st.markdown(f'<div class="section-title">{t}</div><div class="detail">{sub}</div>',unsafe_allow_html=True)
+    detail=f'<div class="detail">{sub}</div>' if sub else ""
+    st.markdown(f'<div class="section-title">{t}</div>{detail}',unsafe_allow_html=True)
     if page=="群体":group()
     else:personal(page=="自测")
 st.divider()
