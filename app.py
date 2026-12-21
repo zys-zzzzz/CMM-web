@@ -2035,11 +2035,142 @@ def batch_advice_payload(frame, row_number):
             "facts": facts, "derived_fields": derived, "missing_fields": missing}
 
 
+# HTTP status alone is insufficient to diagnose an application failure.
+# Only these fixed provider labels and a validated request UUID may reach the UI.
+_ADVICE_CODES={c.casefold():c for c in (
+    "BadRequest","BadRequestError","InvalidRequest","InvalidRequestError","invalid_request_error",
+    "InvalidParameter","InvalidParameter.DataInspection","InvalidParameter.NotSupportEnableThinking",
+    "InternalError.Algo.InvalidParameter","InvalidArgument","InvalidInput","InvalidValue","InvalidFormat",
+    "ContextLengthExceeded","context_length_exceeded","InputLengthExceeded","InputTooLong",
+    "DataInspectionFailed","data_inspection_failed","InputDataInspectionFailed","OutputDataInspectionFailed",
+    "ContentFilter","ContentFilterError","ContentRisk","Contain.Forbidden.Label.Error","InvalidApiKey",
+    "AccessDenied","App.AccessDenied","Workspace.AccessDenied","InvalidAppId","InvalidApplicationId",
+    "ApplicationNotPublished","FlowNotPublished","AppNotFound","ModelNotFound","NotFound",
+    "Arrearage","InsufficientQuota","insufficient_quota","Throttling.AllocationQuota",
+    "Throttling","Throttling.RateQuota","RateLimitExceeded","TooManyRequests","ServiceUnavailable",
+    "ModelUnavailable","ModelServiceError","ApplicationExecutionError","AppExecutionError",
+    "InternalError","InternalServerError","GatewayTimeout","RequestTimeout","ProcessingTimeout",
+    "RETRIEVAL_TIMEOUT","SystemBusy","Timeout","UnknownError",
+)}
+_ADVICE_PROBLEMS={
+    "content":"内容审核未通过。请在百炼核对本次请求，不会自动重复提交。",
+    "access":"请核对百炼的密钥、应用权限、业务空间和发布状态。",
+    "quota":"请核对百炼的账户余额和可用额度。",
+    "length":"请求超出长度限制。请核对百炼模型的上下文和检索内容长度。",
+    "parameter":"百炼提示参数或格式不符合要求。请按请求 ID 核对应用配置。",
+    "limit":"百炼暂时限制了请求频率，请稍后再试。",
+    "temporary":"百炼服务暂未完成处理，请稍后再试。",
+    "unknown400":"百炼未接受请求，暂无法确定具体原因。请查看请求详情。",
+    "other":"服务未接受本次请求，请查看请求详情。",
+}
+
+class _AdviceServiceError(BatchAdviceError):
+    def __init__(self,info):
+        self.info=info
+        prefix=f"HTTP {info['http']} · " if info["http"] else ""
+        super().__init__(prefix+_ADVICE_PROBLEMS[info["kind"]])
+
+def _advice_issue(status,envelope,headers=None):
+    """Translate an error envelope into safe metadata, never keep its raw message."""
+    if not isinstance(envelope,dict):
+        envelope={}
+    nested=envelope.get("error")
+    err=nested if isinstance(nested,dict) else {}
+    raw_code=err.get("code") or envelope.get("code") or err.get("type") or envelope.get("Code")
+    raw_code=raw_code.strip() if isinstance(raw_code,str) else ""
+    label=_ADVICE_CODES.get(raw_code.casefold(),"")
+    raw_msg=err.get("message") or envelope.get("message") or envelope.get("Message") or ""
+    if not raw_msg and isinstance(nested,str):
+        raw_msg=nested
+    # Untrusted messages are used only to classify known conditions locally.
+    msg=raw_msg[:4096].casefold() if isinstance(raw_msg,str) else ""
+    signature=re.sub(r"[^a-z0-9\u4e00-\u9fff]","",raw_code[:192].casefold())+" "+re.sub(r"[^a-z0-9\u4e00-\u9fff]","",msg)
+    def any_of(*tokens):
+        return any(term in signature for term in tokens)
+    if any_of("datainspection","contentfilter","contentrisk","forbiddenlabel","inappropriatecontent",
+              "sensitivecontent","contentpolicy","内容审核","敏感内容","内容安全","不合规内容"):
+        kind="content"
+    elif status==402 or any_of("arrearage","insufficientquota","allocationquota","quotaexhausted",
+                              "freeonly","freetieronly","balanceinsufficient","额度不足","欠费"):
+        kind="quota"
+    elif status in (401,403,404) or any_of(
+            "invalidapikey","accessdenied","permissiondenied","unauthorized","notauthorised",
+            "authenticationfailed","notpublished","appnotfound","applicationnotfound","modelnotfound",
+            "invalidappid","invalidapplicationid","invalidworkspace","workspaceid","未发布","无权访问"):
+        kind="access"
+    elif status==413 or any_of("contextlength","contextwindow","inputlength","inputtoolong","payloadtoolarge",
+                               "inputtokenlimit","lengthlimit","toomanytokens","maxinputtokens",
+                               "超出长度","长度超过","上下文过长","输入过长"):
+        kind="length"
+    elif status==429 or any_of("throttling","ratelimit","toomanyrequests","请求过于频繁","限流"):
+        kind="limit"
+    elif status in (408,425,500,502,503,504) or any_of(
+            "requesttimeout","processingtimeout","gatewaytimeout","retrievaltimeout","timedout",
+            "serviceunavailable","modelunavailable","temporarilyunavailable","systembusy",
+            "internalservererror","serverbusy","tryagainlater","upstreamtimeout",
+            "请稍后重试","服务繁忙","服务不可用","检索超时"):
+        kind="temporary"
+    elif status==422 or any_of("invalidparameter","invalidargument","invalidinput","invalidformat",
+                                "missingparameter","parameterrequired","invalidvalue","missingrequired",
+                                "notsupported","mustbe","unsupported","malformed","invalidrequestbody",
+                                "invalidjson","参数错误","参数无效","参数不合法","必填参数","参数缺失","格式错误"):
+        kind="parameter"
+    elif any_of("internalerror","modelserviceerror","appexecutionerror","applicationexecutionerror"):
+        kind="temporary"
+    elif status==400 or label in ("BadRequest","BadRequestError","InvalidRequest","InvalidRequestError",
+                                  "invalid_request_error","UnknownError"):
+        kind="unknown400"
+    else:
+        kind="other"
+    headers={str(k).lower():v for k,v in (headers or {}).items()}
+    rid=""
+    for v in (envelope.get("request_id"),envelope.get("requestId"),envelope.get("RequestId"),
+              err.get("request_id"),headers.get("x-request-id"),headers.get("request_id"),
+              headers.get("x-dashscope-request-id"),headers.get("x-acs-request-id")):
+        if isinstance(v,str) and re.fullmatch(r"(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})",v.strip()):
+            rid=v.strip()
+            break
+    after=str(headers.get("retry-after","")).strip()
+    delay=0.0
+    if re.fullmatch(r"[0-9]{1,9}",after):
+        delay=float(after)
+    elif after:
+        from email.utils import parsedate_to_datetime
+        try:
+            delay=max(0.0,parsedate_to_datetime(after).timestamp()-time.time())
+        except (ValueError,OverflowError,TypeError,OSError):
+            pass
+    return dict(http=status,kind=kind,code=label,request_id=rid,wait=delay)
+
+def _advice_http_problem(exc):
+    # HTTPError owns the response stream. Consume once, bound its size and close on all paths.
+    import http.client
+    data={}
+    try:
+        raw=exc.read(65537)
+        if raw and len(raw)<=65536:
+            try:
+                parsed=json.loads(raw)
+            except ValueError:
+                parsed={"message":raw.decode("utf-8",errors="replace")}
+            if isinstance(parsed,dict):
+                data=parsed
+    except (ValueError,TypeError,AttributeError,OSError,RecursionError,http.client.HTTPException):
+        pass
+    finally:
+        try:
+            exc.close()
+        except Exception:
+            pass
+    return _AdviceServiceError(_advice_issue(exc.code,data,exc.headers))
+
+
 def batch_advice_request(payload, *, config=None,previous_error=""):
     """A fresh application call for each record, separate from model scoring."""
     get=config.get if config is not None else secret
-    key, app = get("DASHSCOPE_API_KEY"), get("BAILIAN_APP_ID")
-    if not key or not re.fullmatch(r"[a-zA-Z0-9_-]+", app):
+    key=str(get("DASHSCOPE_API_KEY") or "").strip()
+    app=str(get("BAILIAN_APP_ID") or "").strip()
+    if not key or not re.fullmatch(r"[a-zA-Z0-9_-]+",app):
         raise BatchAdviceError("请管理员核对百炼应用配置。")
     instructions = (
         "医务人员群体健康建议。本次仍为group入口，只为宿主提供的这一条已完成预测的记录生成健康建议。"
@@ -2063,7 +2194,7 @@ def batch_advice_request(payload, *, config=None,previous_error=""):
     body = {"input": {"prompt": instructions + "\nxyl_batch_advice=" + json.dumps(payload, ensure_ascii=False, allow_nan=False)},
             "parameters": {"has_thoughts": True}}
     headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
-    workspace = get("DASHSCOPE_WORKSPACE_ID")
+    workspace=str(get("DASHSCOPE_WORKSPACE_ID") or "").strip()
     if workspace:
         headers["X-DashScope-WorkSpace"] = workspace
     request = urllib.request.Request(
@@ -2073,7 +2204,16 @@ def batch_advice_request(payload, *, config=None,previous_error=""):
         data = response.read(8*1024*1024+1)
     if len(data) > 8*1024*1024:
         raise BatchAdviceError("健康建议响应过大，请重试。")
-    output = json.loads(data).get("output")
+    envelope=json.loads(data)
+    if not isinstance(envelope,dict):
+        raise BatchAdviceError("百炼未返回完整的健康建议。")
+    output=envelope.get("output")
+    # Some gateways wrap application failures inside a successful HTTP response.
+    code=str(envelope.get("code") or "").strip().casefold()
+    if envelope.get("error") or code not in ("","0","200","ok","success"):
+        raise _AdviceServiceError(_advice_issue(None,envelope))
+    if isinstance(output,dict) and output.get("finish_reason") in ("content_filter","sensitive"):
+        raise _AdviceServiceError(_advice_issue(None,{"code":"ContentFilter","request_id":envelope.get("request_id")}))
     if not isinstance(output, dict) or not isinstance(output.get("text"), str):
         raise BatchAdviceError("百炼未返回完整的健康建议。")
     return {"text":output["text"], **_evidence(output)}
@@ -2447,29 +2587,60 @@ def _present_response(answer,evidence,report=False):
     return clean_advice_markdown("\n\n".join(part for part in parts if part))
 
 
-def _advice_attempts(payload, request_fn=None, config=None, pause=None):
-    """At most three fresh calls. Validate each response independently before committing."""
+def _advice_attempts(payload, request_fn=None, config=None, pause=None, *,
+                     defer_400=False, resume=None):
+    """One budget of three calls across initial generation and any isolated recovery."""
     pause=pause or time.sleep
+    previous=resume or {}
+    history=list(previous.get("diagnostics",()))
+    start=previous.get("attempts",0)
     why=""
-    for attempt in range(3):
-        if attempt:
-            pause(0.8*(2**(attempt-1)))
+    delay=previous.get("delay",0.0)
+    for index in range(start,3):
+        if delay:
+            pause(delay)
+        delay=0.8*(2**index)
+        problem=None
         try:
             reply=(request_fn(payload) if request_fn is not None else
                    batch_advice_request(payload,config=config,previous_error=why))
             verified=batch_advice_text(reply,payload["row_number"])
-            return dict(status="completed",text=verified,attempts=attempt+1)
+            result=dict(status="completed",text=verified,attempts=index+1)
+            if history:
+                result["diagnostics"]=history
+            return result
+        except urllib.error.HTTPError as exc:
+            problem=_advice_http_problem(exc)
+        except _AdviceServiceError as exc:
+            problem=exc
         except BatchAdviceError as exc:
             why=str(exc)
             if "应用配置" in why:
                 break
-        except urllib.error.HTTPError as exc:
-            why=f"健康建议服务返回 HTTP {exc.code}，请核对服务状态。"
-            if exc.code not in (408,425,429,500,502,503,504):
-                break
+            continue
         except Exception:
             why="未收到可核验的完整回复。"
-    return dict(status="failed",text="",message=why,attempts=attempt+1)
+            continue
+        info=problem.info
+        history.append(dict(attempt=index+1,http=info["http"],kind=info["kind"],
+                            code=info["code"],request_id=info["request_id"]))
+        why=str(problem)
+        if info["kind"] not in {"limit","temporary","unknown400"} or index==2:
+            break
+        # Give an opaque rejection one independent recheck, never loop on an
+        # unclassified 400 or blindly retry a confirmed input/permission error.
+        if info["kind"]=="unknown400" and sum(x["kind"]=="unknown400" for x in history)>1:
+            break
+        delay=max(delay,info["wait"])
+        if delay>30:
+            why+=" 服务建议等待较长时间，已暂停该条自动重试。"
+            break
+        if defer_400 and (info["http"]==400 or info["kind"]=="unknown400"):
+            return dict(status="deferred",text="",attempts=index+1,delay=delay,diagnostics=history)
+        # No answer was returned, so do not tell the model its citations failed.
+        why=""
+    return dict(status="failed",text="",message=why,attempts=index+1,diagnostics=history)
+
 
 def batch_advice_generate(frame,cache,progress=None,retry_failed=False,request_fn=None,
                           *,numbers=None,batch=None,pause=None):
@@ -2513,6 +2684,15 @@ def batch_advice_generate(frame,cache,progress=None,retry_failed=False,request_f
     if progress:
         progress(done,total)
     todo=iter(pending)
+    deferred=[]
+    def finish(n,fp,item):
+        nonlocal success,failed,done
+        item["fingerprint"]=fp
+        cache[n]=item
+        success+=item["status"]=="completed"
+        failed+=item["status"]=="failed"
+        done+=1
+        if progress: progress(done,total)
     with ThreadPoolExecutor(max_workers=2) as pool:
         running={}
         def next_request():
@@ -2526,7 +2706,7 @@ def batch_advice_generate(frame,cache,progress=None,retry_failed=False,request_f
                     failed+=1
                     if progress: progress(done,total)
                     continue
-                future=pool.submit(_advice_attempts,payload,request_fn,config,pause)
+                future=pool.submit(_advice_attempts,payload,request_fn,config,pause,defer_400=True)
                 running[future]=(n,fp)
                 break
         next_request()
@@ -2536,13 +2716,24 @@ def batch_advice_generate(frame,cache,progress=None,retry_failed=False,request_f
             for job in finished:
                 n,fp=running.pop(job)
                 item=job.result()
-                item["fingerprint"]=fp
-                cache[n]=item
-                success+=item["status"]=="completed"
-                failed+=item["status"]=="failed"
-                done+=1
-                if progress: progress(done,total)
+                if item["status"]=="deferred":
+                    # Do not commit, count or display a failure before the last attempt.
+                    deferred.append((n,fp,item))
+                else:
+                    finish(n,fp,item)
                 next_request()
+        # Wait until other requests have finished. Rebuild only the affected row,
+        # ensure it is still the same one and make an independent, isolated call.
+        for n,fp,prior in deferred:
+            try:
+                payload,current=prepare_one(n)
+                if current!=fp:
+                    raise BatchAdviceError("体检记录已改变。")
+            except (BatchAdviceError,TypeError,ValueError,KeyError):
+                finish(n,fp,dict(status="failed",text="",message="体检记录已改变，请重新核对。"))
+                continue
+            future=pool.submit(_advice_attempts,payload,request_fn,config,pause,resume=prior)
+            finish(n,fp,future.result())
     return frame,dict(completed=success,failed=failed,skipped=skipped,total=total)
 
 def batch_advice_pdf(text,identifier):
@@ -2612,6 +2803,30 @@ def batch_advice_downloads(exports,retry_failed=False,slot=None):
     except Exception:
         exports["advice_job_error"]="处理未完成。已生成的建议和预测结果均已保留，可继续重试。"
 
+def _advice_request_details(cache,selected,batch):
+    """Troubleshooting for this batch only. Never show records, raw responses or secrets."""
+    affected=[n for n in selected if cache.get(n,{}).get("diagnostics")]
+    if not affected:
+        return
+    rows=batch.get("rows")
+    with st.expander("查看健康建议请求详情"):
+        for n in affected[:12]:
+            item=cache[n]
+            ref=f"原表第 {rows[n-1]} 行" if rows is not None and n<=len(rows) else f"记录 {n}"
+            state="已完成" if item.get("status")=="completed" else "未完成"
+            st.write(f"{ref} · {state} · 本轮请求 {item['attempts']} 次")
+            for info in item["diagnostics"]:
+                details=[f"第 {info['attempt']} 次"]
+                if info["http"]:
+                    details.append(f"HTTP {info['http']}")
+                details.append(info["code"] or "未取得可识别的错误码")
+                st.caption(" · ".join(details))
+                if info["request_id"]:
+                    st.text("Request ID  "+info["request_id"])
+        if len(affected)>12:
+            st.caption(f"本批共 {len(affected)} 条记录有接口错误信息，仅显示前 12 条。")
+
+
 def batch_advice_status(exports):
     b=exports["batch"]
     valid=exports["eligible"]
@@ -2667,6 +2882,7 @@ def batch_advice_status(exports):
                 st.caption(msg)
         elif not exports.get("advice_job_error"):
             st.success(f"已生成 {count} 份个性化健康建议 PDF。")
+        _advice_request_details(cache,selected,b)
     if exports.get("advice_job_error") or (summary and (summary["failed"] or exports.get("advice_pdf_failed"))):
         if st.button("重试未生成的健康建议",key="group_retry_advice"):
             batch_advice_downloads(exports,retry_failed=True,slot=slot)
