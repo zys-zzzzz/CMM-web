@@ -502,7 +502,7 @@ def measure(k,label,low,high,errors):
     if k=="Urea":st.caption(urea_help)
     if v is not None and not lo<=v<=hi:
         msg=f"本项评估适用年龄为 {lo}～{hi} 岁。" if integer else f"{label}超出模型输入范围（{low}～{high}），请核对数值和单位。"
-        if integer and lo==65 and 40<=v<65:msg+=" 可返回居民端选择 40 岁以上问卷自测。"
+        if integer and lo==65 and 40<=v<65:msg+=" 可返回居民端选择「心血管健康评估」。"
         errors.append(msg)
         st.error(msg)
     elif integer and lo==40 and v is not None and v>96:
@@ -1553,8 +1553,6 @@ div.stButton button:disabled{opacity:.54}
 [data-testid=stSidebar] .stButton button{justify-content:flex-start;padding-left:18px}
 .resident-title{font-size:clamp(25px,3vw,34px);color:#104f47;font-weight:700;line-height:1.45}
 .resident-intro{color:#4f6b63;margin:6px 0 12px;line-height:1.75}
-.age-tag{display:inline-block;border-radius:9px;padding:6px 12px;letter-spacing:.04em;background:#e3f5ee;color:#096557;font-size:15px;font-weight:600}
-.st-key-entry1 .age-tag{background:#e9f3fb;color:#295f78}
 .st-key-entry0 h3,.st-key-entry1 h3{padding:0}
 .st-key-entry0,.st-key-entry1{height:100%}
 .st-key-residentchat{background:white;border:1px solid #dceae4;padding:18px 24px;border-radius:20px}
@@ -4906,12 +4904,13 @@ fxF3WkH9m3H+5XO+HRuhlz7UUVxV9zuwvxHV6O5VioPHpW/EMMp70UVzz2LfxHUw/PAhPpT5IwSKKK8L
 """)
 
 
+resident_titles={"自测":"心血管健康评估（40岁及以上）","预测":"心血管风险预测（65岁及以上）"}
 page=S.get("page","首页")
 st.markdown('<div class="brand"><b>心有灵析</b><span>中老年心血管健康评估与管理</span></div>',unsafe_allow_html=True)
 if page in ("居民","自测","预测"):
     with st.sidebar:
         st.markdown('<div class="section-title">居民服务</div>',unsafe_allow_html=True)
-        for dest,label in [("居民","居民首页"),("自测","居家问卷自测"),("预测","体检三年预测")]:
+        for dest,label in [("居民","居民首页"),*resident_titles.items()]:
             st.button(label,key="nav_"+dest,type="primary" if dest==page else "secondary",disabled=dest==page,on_click=navigate,args=(dest,),width="stretch")
         st.divider()
         st.button("清空本次信息",on_click=navigate,args=(page,),width="stretch")
@@ -4923,7 +4922,7 @@ elif page=="群体":
     a,b=st.columns([2,1])
     a.button("←  心有灵析首页",on_click=navigate,args=("首页",))
     b.button("清空本次信息",on_click=navigate,args=(page,))
-titles={"首页":("心有灵析","中老年心血管健康评估与管理"),"居民":("居民健康服务","选择自测方式，或直接咨询健康管理问题。"),"群体":("群体评估","医务人员专用 · 65 岁及以上人群未来 3 年预测"),"自测":("居民健康自测","40 岁及以上 · 12 项问卷 · 了解当前心血管健康状况"),"预测":("未来 3 年风险预测","65 岁及以上 · 根据体检资料评估未来首次记录心脏疾病或脑卒中的可能性")}
+titles={"首页":("心有灵析","中老年心血管健康评估与管理"),"居民":("居民健康服务","选择自测方式，或直接咨询健康管理问题。"),"群体":("群体评估","医务人员专用 · 65 岁及以上人群未来 3 年预测"),"自测":(resident_titles["自测"],"了解当前心血管健康状况。"),"预测":(resident_titles["预测"],"评估未来三年内首次记录心脏疾病或脑卒中的可能性。")}
 t,sub=titles[page]
 if page=="首页":
     left,right=st.columns([1.12,1],gap="large")
@@ -4931,20 +4930,20 @@ if page=="首页":
         st.markdown('<div class="eyebrow">让健康管理有迹可循</div><div class="intro-title">每一次了解，<br>都是持续守护的开始。</div><div class="intro-text">从居家自测到社区体检，了解健康状况，安排日常管理。</div>',unsafe_allow_html=True)
         st.image(_illustration(),width="stretch")
     with right,st.container(key="welcome"):
-        cards=[("居民","居民端","填写健康问卷、评估未来三年风险，或直接咨询健康问题。"),("群体","医务人员端","批量导入体检表，查看统计和下载评估结果。")]
+        cards=[("居民","居民端","了解当前心血管健康状况，评估未来风险，或直接咨询健康问题。"),("群体","医务人员端","批量导入体检表，查看统计和下载评估结果。")]
         icons=['<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/>','<rect x="4" y="5" width="16" height="16" rx="3"/><rect x="8" y="2" width="8" height="5" rx="2" fill="#e7f1f8"/><path d="M12 11v6m-3-3h6"/>']
         for i,(dest,title,desc) in enumerate(cards):
             with st.container(key=f"entry{i}"):
                 st.markdown(f'<div class="entry-head"><span class="entry-icon"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">{icons[i]}</svg></span>{title}</div><div class="entry-copy">{desc}</div>',unsafe_allow_html=True)
                 st.button("进入"+title,type="primary" if not i else "secondary",width="stretch",on_click=navigate,args=(dest,))
 elif page=="居民":
-    st.markdown('<div class="resident-title">您想了解哪方面的健康情况？</div><div class="resident-intro">根据手边的资料选择评估方式，也可以在下方直接提问。</div>',unsafe_allow_html=True)
+    st.markdown('<div class="resident-title">您想了解哪方面的健康情况？</div><div class="resident-intro">根据年龄和需求选择服务，也可以在下方直接提问。</div>',unsafe_allow_html=True)
     cards=[
-        ("自测","40 岁及以上","居家问卷自测","回答 12 个问题，了解当前心血管健康状况。","填写问卷"),
-        ("预测","65 岁及以上","体检三年预测","请备好体检报告。仅限无心脏疾病或脑卒中记录者。","填写体检指标")]
-    for i,(col,(dest,age,label,desc,button)) in enumerate(zip(st.columns(2,gap="medium"),cards)):
+        ("自测","了解当前心血管健康状况。","开始评估"),
+        ("预测","评估未来心血管疾病发生风险。","开始预测")]
+    for i,(col,(dest,desc,button)) in enumerate(zip(st.columns(2,gap="medium"),cards)):
         with col,st.container(key=f"entry{i}"):
-            st.markdown(f'<span class="age-tag">{age}</span><h3>{label}</h3><div class="entry-copy">{desc}</div>',unsafe_allow_html=True)
+            st.markdown(f'<h3>{resident_titles[dest]}</h3><div class="entry-copy">{desc}</div>',unsafe_allow_html=True)
             st.button(button,type="primary" if not i else "secondary",width="stretch",on_click=navigate,args=(dest,))
     with st.container(key="residentchat"):
         chat()
