@@ -542,7 +542,7 @@ def prepare_personal_report(text, short):
     return text
 
 
-def build_report_pdf(markdown):
+def build_report_pdf(markdown, report_title="心脑血管健康管理报告"):
     """从网页同一份报告生成PDF；没有额外依赖时使用内置PDF写出器。"""
     import unicodedata
     import zlib
@@ -625,7 +625,7 @@ def build_report_pdf(markdown):
             y -= 10
             continue
         content = plain(re.sub(r"^#{1,6}\s*", "", raw))
-        title = content == "心脑血管健康管理报告"
+        title = content == report_title
         section = bool(re.match(r"^[一二三四五六七八九十]+[、.]", content))
         subheading = bool(re.match(r"^[（(]\d+[）)]", content)) or content in ("西医建议", "中医建议")
         if title or section or subheading or raw.startswith("#"):
@@ -668,7 +668,7 @@ def build_report_pdf(markdown):
             pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
         buffer = io.BytesIO()
         document = canvas.Canvas(buffer, pagesize=(width, height), pageCompression=1)
-        document.setTitle("心脑血管健康管理报告")
+        document.setTitle(report_title)
         for operations in pages:
             for item in operations:
                 if item[0] == "text":
@@ -790,23 +790,20 @@ def batch_assessment_frame(source_frame, result_frame, summary):
 
 
 def batch_result_excel(frame):
-    """保留原模板25列，末尾追加评估结果和逐人健康建议。"""
+    """保留原模板25列，末尾仅追加评估结果；健康建议另行生成PDF。"""
     from copy import copy
-    from openpyxl.styles import Alignment
     workbook = load_workbook(io.BytesIO(template()))
     sheet = workbook.worksheets[0]
-    for offset, label in enumerate(("评估结果", "健康建议"), 1):
+    for offset, label in enumerate(("评估结果",), 1):
         cell = sheet.cell(1, len(fields)+offset, label)
         cell._style = copy(sheet.cell(1, len(fields))._style)
-        sheet.column_dimensions[cell.column_letter].width = 100 if label == "健康建议" else 18
+        sheet.column_dimensions[cell.column_letter].width = 18
+    frame = frame.loc[:, [headers_cn[k] for k in fields]+["评估结果"]]
     for row_index, row in enumerate(frame.itertuples(index=False, name=None), 2):
         for column_index, value in enumerate(row, 1):
             cell = sheet.cell(row_index, column_index, None if value is None else value)
             if cell.data_type == "f":
                 cell.data_type = "s"
-            if column_index == len(fields)+2:
-                cell.alignment = Alignment(wrap_text=True, vertical="top")
-                sheet.row_dimensions[row_index].height = min(409.5, max(60, 15*(str(value or "").count("\n")+2)))
     buffer = io.BytesIO()
     workbook.save(buffer)
     return buffer.getvalue()
@@ -1018,6 +1015,7 @@ def batch_advice_request(payload):
         "先从资料中提取通用健康管理主题，再检索西医心代谢健康管理及中医特色健康管理两个已关联知识库。"
         "主动检索词不能包含原始数值、原数据行号或其他个人信息。不得使用其他记录或历史会话。"
         "只输出status、row_number、topics、sources组成的JSON，不使用代码围栏，不返回整份个人报告。"
+        "宿主将本条建议整理为以原数据行号命名的独立PDF，再统一打包ZIP，不把建议写入预测结果表格。"
         "topics按title、context、western、tcm组织；每条行动包含text、source_ids，中医行动另含tcm_basis。"
         "sources每项包含id、knowledge_base、guideline、quote、tcm_specific；quote须逐字来自本轮真实检索片段。"
         "普通少盐少油、均衡饮食、常规运动、监测复查不算中医特色。中医来源、内容或适用条件不足时tcm为空。"
@@ -1042,14 +1040,17 @@ def batch_advice_request(payload):
     if not isinstance(output, dict) or not isinstance(output.get("text"), str):
         raise BatchAdviceError("百炼未返回完整的健康建议。")
     # Do not retain reasoning/thought text, session IDs, URLs, or patient logs.
+    # Agent 2.0 documents this legacy field as null. Its absence is not a RAG failure.
+    structured_sources = output.get("doc_references") is None
     references = output.get("doc_references") or []
     retrievals = [item.get("observation", "") for item in output.get("thoughts") or []
                   if isinstance(item, dict) and item.get("action_type") == "agentRag"]
-    return {"text": output["text"], "references": references, "retrievals": retrievals}
+    return {"text": output["text"], "references": references, "retrievals": retrievals,
+            "source_mode": "structured_sources" if structured_sources else "native_sources"}
 
 
 def batch_advice_text(reply, row_number):
-    """Validate row association and runtime retrieval evidence before rendering."""
+    """Validate row, source schema and TCM content; cross-check native snippets when returned."""
     import unicodedata
 
     def compact(value):
@@ -1114,8 +1115,11 @@ def batch_advice_text(reply, row_number):
                 runtime.append(("", value))
     collect_native(references)
     collect_native(reply.get("retrievals") or [])
-    if not runtime:
-        raise BatchAdviceError("百炼未返回可核查的检索片段，请开启展示回答来源并重新发布应用。")
+    # A generated sources list is not independent proof of retrieval. For Agent 2.0,
+    # validate the returned source schema without claiming native quote verification.
+    # Keep exact native cross-checks whenever the API actually supplies snippets.
+    if not runtime and reply.get("source_mode") != "structured_sources":
+        raise BatchAdviceError("本次未取得可核查的检索片段及来源信息，健康建议未生成；请核对知识库检索及返回内容。")
     source_map = {}
     bases = {"西医心代谢健康管理", "中医特色健康管理"}
     tcm_markers = ("太极", "八段锦", "五禽戏", "易筋经", "六字诀", "传统功法", "导引", "气功",
@@ -1135,10 +1139,10 @@ def batch_advice_text(reply, row_number):
         if not isinstance(quote, str) or not 12 <= len(quote.strip()) <= 1800:
             raise BatchAdviceError("健康建议缺少可核查的指南片段。")
         guide_normal = guide_key(guide)
-        if len(guide_normal) < 4 or not any(
+        if len(guide_normal) < 4 or (runtime and not any(
             compact(quote) in compact(body) and guide_normal in guide_key(name or body)
             for name, body in runtime
-        ):
+        )):
             raise BatchAdviceError("建议引用与本轮实际检索片段不匹配，未写入结果。")
         source_map[sid] = {"guide": guide, "base": base, "quote": quote,
                            "tcm_specific": source["tcm_specific"]}
@@ -1203,7 +1207,7 @@ def batch_advice_generate(frame, cache, progress=None, retry_failed=False, reque
             continue
         total += 1
         payload = batch_advice_payload(frame, number)
-        fingerprint = hashlib.sha256(("batch_advice_v1\n" + json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False)).encode()).hexdigest()
+        fingerprint = hashlib.sha256(("batch_advice_pdf_v2\n" + json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False)).encode()).hexdigest()
         item = cache.get(number, {})
         if item.get("fingerprint") != fingerprint or item.get("status") not in ("completed", "failed"):
             pending.append((number, payload, fingerprint))
@@ -1256,17 +1260,107 @@ def batch_advice_generate(frame, cache, progress=None, retry_failed=False, reque
     return output, {"completed": successful, "failed": failed, "skipped": skipped, "total": total}
 
 
+def batch_advice_pdf(text, row_number):
+    """One person's advice only; the original data number is the filename key."""
+    if type(row_number) is not int or row_number < 1 or not isinstance(text, str) or not text.strip():
+        raise BatchAdviceError("健康建议内容或原数据行号无法核对。")
+    lines = ["# 心脑血管健康管理建议", "", f"原数据行号：{row_number}", ""]
+    for line in text.splitlines():
+        if re.match(r"^（\d+）", line):
+            line = "## " + line
+        elif line in ("西医建议", "中医建议"):
+            line = "### " + line
+        lines.append(line)
+    lines.extend(["", "温馨提示：本建议用于健康管理参考，不能代替临床诊断，具体治疗措施请咨询专业医师。"])
+    return build_report_pdf("\n".join(lines), report_title="心脑血管健康管理建议")
+
+
+def batch_advice_archive(exports):
+    """Package successful PDFs in original row order; never package failure text."""
+    cache = exports["advice_cache"]
+    pdf_cache = exports.setdefault("advice_pdf_cache", {})
+    members = []
+    pdf_failed = []
+    for number in range(1, len(exports["base_frame"])+1):
+        item = cache.get(number, {})
+        if item.get("status") != "completed":
+            continue
+        text = item["text"]
+        fingerprint = hashlib.sha256(("advice_pdf_v1\n"+text).encode("utf-8")).hexdigest()
+        try:
+            cached = pdf_cache.get(number, {})
+            if cached.get("fingerprint") != fingerprint:
+                pdf = batch_advice_pdf(text, number)
+                if not isinstance(pdf, bytes) or not pdf.startswith(b"%PDF-"):
+                    raise ValueError("PDF_INVALID")
+                cached = {"fingerprint": fingerprint, "data": pdf}
+                pdf_cache[number] = cached
+            members.append((number, cached["data"]))
+        except Exception:
+            pdf_failed.append(number)
+    exports["advice_pdf_failed"] = pdf_failed
+    exports["advice_pdf_count"] = len(members)
+    exports["advice_zip"] = None
+    if members:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for number, data in members:
+                archive.writestr(f"健康建议/{number}.pdf", data)
+        exports["advice_zip"] = buffer.getvalue()
+
+
 def batch_advice_downloads(exports, retry_failed=False):
-    """Keep per-row notes inside the files; the page shows aggregate progress."""
+    """Run below existing prediction downloads; never replace their file bytes."""
     cache = exports.setdefault("advice_cache", {})
-    bar = st.progress(0, text="正在准备逐人健康建议…")
+    bar = st.progress(0, text="正在生成健康建议PDF，请稍候…")
     try:
         def update(done, total):
-            bar.progress(done/total if total else 1.0, text=f"健康建议已处理 {done}/{total} 条")
-        output, summary = batch_advice_generate(exports["base_frame"], cache, update, retry_failed)
-        exports.update(csv=batch_result_csv(output), excel=batch_result_excel(output), advice_summary=summary)
+            bar.progress(done/total if total else 1.0, text="正在生成健康建议PDF，请稍候…")
+        _, summary = batch_advice_generate(exports["base_frame"], cache, update, retry_failed)
+        exports["advice_summary"] = summary
+        bar.progress(1.0, text="正在整理健康建议压缩包…")
+        batch_advice_archive(exports)
+    except Exception:
+        exports["advice_job_error"] = "健康建议处理未完成，已完成的预测结果和建议保留，可重试。"
+    else:
+        exports.pop("advice_job_error", None)
     finally:
         bar.empty()
+
+
+def batch_advice_status(exports):
+    """Only aggregate state and fixed error messages appear on the group page."""
+    if exports.get("advice_job_error"):
+        st.warning(exports["advice_job_error"])
+    summary = exports.get("advice_summary")
+    if summary:
+        failures = summary["failed"]
+        pdf_failed = exports.get("advice_pdf_failed", [])
+        if failures or pdf_failed:
+            st.warning(f"已生成 {exports.get('advice_pdf_count', 0)} 份健康建议PDF，仍有 {failures+len(pdf_failed)} 条未生成，可重试。")
+            messages = list(dict.fromkeys(item.get("message", "") for item in exports["advice_cache"].values() if item.get("status") == "failed"))
+            for message in messages[:3]:
+                if message:
+                    st.caption(message)
+            if pdf_failed:
+                st.caption("部分健康建议暂未能转换为PDF，重试时会保留已经生成的建议。")
+        else:
+            st.success(f"已生成 {exports.get('advice_pdf_count', 0)} 份健康建议PDF。")
+        if summary["skipped"]:
+            st.caption("未完成风险评估的记录不生成健康建议PDF；其他文件名保留原数据行号。")
+    needs_retry = (not summary or exports.get("advice_job_error") or
+                   summary["failed"] or exports.get("advice_pdf_failed"))
+    if needs_retry and st.button("重试未生成的健康建议", key="group_retry_advice"):
+        batch_advice_downloads(exports, retry_failed=True)
+        st.rerun()
+    st.caption("健康建议按原数据行号命名为1.pdf、2.pdf……，统一放在压缩包的“健康建议”文件夹内。")
+    if exports.get("advice_zip"):
+        if summary and (summary["failed"] or summary["skipped"] or exports.get("advice_pdf_failed")):
+            st.caption("当前压缩包仅包含已成功生成的PDF，原行号保留，不重新编号。")
+        st.download_button(
+            "下载健康建议压缩包（ZIP）", exports["advice_zip"], "心有灵析_健康建议.zip",
+            mime="application/zip", key="group_advice_zip", width="stretch", on_click="ignore",
+        )
 
 
 
@@ -1317,7 +1411,7 @@ def group():
         return pd.DataFrame(rows, columns=header)
 
     st.markdown("**供机构批量使用**")
-    st.write("上传包含多条体检记录的 Excel（.xlsx）或 CSV 文件，完成未来三年预测后，可查看风险分布，并下载包含逐人健康建议的完整结果。")
+    st.write("上传包含多条体检记录的 Excel（.xlsx）或 CSV 文件，完成未来三年预测后，可查看风险分布，并下载完整预测结果及逐人健康建议PDF压缩包。")
     st.download_button(
         "下载批量导入模板", template(), "心有灵析_三年预测.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1439,7 +1533,7 @@ def group():
     st.markdown("".join(chart_rows), unsafe_allow_html=True)
     st.caption("分布仅统计有效预测记录。高风险为模型评估结果，不代表确诊。")
 
-    export_key = (f.file_id, r.get("status"), r.get("result_url"), CVD65_RULES)
+    export_key = (f.file_id, r.get("status"), r.get("result_url"), CVD65_RULES, "pdf_zip_v1")
     if S.get("_group_exports", {}).get("key") != export_key:
         exports = {"key": export_key, "ready": False, "message": ""}
         with st.spinner("正在准备结果预览及下载文件…"):
@@ -1448,7 +1542,8 @@ def group():
                     raise ValueError("本次尚未取得预测结果文件下载链接。")
                 result_frame = read_export(r["result_url"])
                 output_frame, preview = batch_assessment_frame(source_frame, result_frame, r)
-                exports.update(ready=True, preview=preview, base_frame=output_frame, advice_cache={})
+                exports.update(ready=True, preview=preview, base_frame=output_frame, advice_cache={},
+                               csv=batch_result_csv(output_frame), excel=batch_result_excel(output_frame))
             except (ValueError, UnicodeError, csv.Error) as exc:
                 exports["message"] = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, UnicodeError) else "结果文件格式暂时无法读取。"
             except Exception:
@@ -1468,32 +1563,23 @@ def group():
         st.caption("页面仅展示前5行预测结果，完整内容请下载Excel或CSV文件查看。")
     if r["rejected"]:
         st.caption("未完成评估的记录在导出文件中保留原数据，评估结果留空，不视为低风险。")
-    if "advice_summary" not in exports:
-        batch_advice_downloads(exports)
-    advice_summary = exports["advice_summary"]
-    if advice_summary["failed"]:
-        st.warning(f"健康建议已生成 {advice_summary['completed']} 条，{advice_summary['failed']} 条未生成。预测结果保留；下载文件会标记未生成的建议。")
-        messages = list(dict.fromkeys(item.get("message", "") for item in exports["advice_cache"].values() if item.get("status") == "failed"))
-        for message in messages[:3]:
-            if message:
-                st.caption(message)
-        if st.button("重试未生成的健康建议", key="group_retry_advice"):
-            batch_advice_downloads(exports, retry_failed=True)
-            st.rerun()
-    else:
-        st.success(f"已生成 {advice_summary['completed']} 条逐人健康建议。")
-    st.caption("健康建议仅写入下载文件最后一列，按主题分组，分别列出适用的西医和中医建议及指南名称。")
     st.markdown("#### 下载本次结果")
     st.markdown("**完整预测结果**")
     excel_col, csv_col = st.columns(2)
     excel_col.download_button(
         "下载Excel完整预测结果", exports["excel"], "心有灵析_三年预测结果.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="group_excel_result_url", width="stretch",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="group_excel_result_url", width="stretch", on_click="ignore",
     )
     csv_col.download_button(
         "下载CSV完整预测结果", exports["csv"], "心有灵析_三年预测结果.csv",
-        mime="text/csv", key="group_csv_result_url", width="stretch",
+        mime="text/csv", key="group_csv_result_url", width="stretch", on_click="ignore",
     )
+    # These buttons are sent to the browser before any advice request starts.
+    # Frontend-only downloads do not rerun the script or interrupt ongoing advice.
+    st.markdown("#### 健康建议")
+    if "advice_summary" not in exports or exports.get("advice_job_error"):
+        batch_advice_downloads(exports)
+    batch_advice_status(exports)
 
 st.markdown("""<style>
 
