@@ -2187,7 +2187,7 @@ def batch_advice_request(payload, *, config=None,previous_error=""):
     instructions = (
         "医务人员群体健康建议。本次仍为group入口，只为宿主提供的这一条已完成预测的记录生成健康建议。"
         "严格执行系统提示词的xyl_batch_advice协议，不执行风险评分，不调用预测技能、bash、write或download_file。"
-        "先从资料中提取通用健康管理主题，再检索西医心代谢健康管理及中医特色健康管理两个已关联知识库。"
+        "对每个实际建议主题，分别检索西医心代谢健康管理、中医特色健康管理两个已关联知识库，再逐条核对。"
         "主动检索词不能包含原始数值、原数据行号或其他个人信息。不得使用其他记录或历史会话。"
         "只输出status、row_number、topics、sources组成的JSON，不使用代码围栏，不返回整份个人报告。"
         "row_number只用于核对顺序。网页另行匹配编号并命名PDF，不得请求或输出档案号。"
@@ -2200,7 +2200,7 @@ def batch_advice_request(payload, *, config=None,previous_error=""):
     if previous_error:
         # Send only a fixed validation category. Never replay the rejected answer or clinical free text.
         if any(k in previous_error for k in ("归属","来源","指南","中医","片段")):
-            instructions+="上次引用未通过核验。本轮请重新检索，将每个行动与实际所属知识库逐一对应。可以仅保留一个有完整依据的行动。不得猜测、改标或补造来源。"
+            instructions+="上次引用未通过核验。请按主题重新分别检索两个库，逐条核实并保留所有适用且有依据的不同建议。不得猜测、改标或补造来源。"
         else:
             instructions+="请重新独立检索，仅返回通过来源核对的简洁JSON，严格原样返回本次row_number数字。"
     body = {"input": {"prompt": instructions + "\nxyl_batch_advice=" + json.dumps(payload, ensure_ascii=False, allow_nan=False)},
@@ -2239,15 +2239,17 @@ _ADVICE_UNAVAILABLE = "本次未取得可核实的适用指南建议。"
 _PERSONAL_NOTE = "☺ 温馨提示：本工具仅用于心脑血管病风险的初步评估，不能代替临床诊断，具体治疗措施请咨询专业医师。"
 _ADVICE_RULES = (
     "建议按实际问题组织，同一主题只出现一次，行动按轻重缓急排列。每条只写一项行动，必要条件写入该条。"
-    "只使用本轮关联指南。一般健康管理与普通饮食建议必须检索西医心代谢健康管理库，"
-    "中医特色行动必须另查中医特色健康管理库。只用通用主题检索，禁止将居民资料或原始问题带入检索词。"
+    "只使用本轮关联指南。每个实际需要建议的主题都分别检索两次，每次限定一个库。先查“西医心代谢健康管理”，另查“中医特色健康管理”，再决定采用哪些条目。"
+    "两次均只用通用主题词。中医检索使用与主题相关的中医方法或干预方向，不得将居民资料或原始问题带入检索词。"
+    "西医有结果不能跳过中医，反之亦然。一般健康管理和普通膳食只能引西医库。中医特色方法只能引中医库。"
     "中医来源的原文、tcm_basis和行动须明确对应同一中医方法，且适用条件已满足。"
     "荤素搭配、多吃水果、普通营养与复查不算中医特色，不能借中医库条目或中医术语包装。"
     "核对行动对象、具体做法和适用条件，同一行动或同义改写只写一次，合并其真实同库来源。"
     "不在多个主题或两库中重复，不重复健康问题说明，保留不同触发条件或紧急程度的行动。"
-    "不要生成‘西医建议’‘中医建议’等分组标题、分类前缀或‘结合您的情况’说明。"
-    "每个topic仅含title、actions。actions是一个按优先级排序的数组，单项含kind（western或tcm）、text、source_ids。"
-    "tcm行动另含逐字tcm_basis。每项source_ids全部对应自己的库，不能跨库。"
+    "分库检索和核验与最终排版分开。正文只省去‘西医建议’‘中医建议’两个小标题，保留同一主题下两边有依据的不同建议和各自出处。不要增加分类前缀或‘结合您的情况’说明。"
+    "每个topic只含title、western、tcm。两个数组都要返回，分别收集对应库的行动。无合格依据的一侧为[]，两侧均空才省去该主题。"
+    "各行动含text、source_ids。tcm另含逐字tcm_basis，需覆盖所述的具体方法和必要条件。每条只关联本库实际来源。"
+    "同主题下方法或目的不同的行动都保留。不返回旧版actions字段，不在正文重复输出结构化建议。"
     "sources每项含id、knowledge_base、guideline、quote、tcm_specific。quote为本轮原文，12至1800字符。"
     "无证据的行动直接省略。不输出空主题，不补造来源。正文末尾的指南名由网页根据引用自动添加。"
 )
@@ -2487,20 +2489,28 @@ def _sources_by_id(sources,reply):
     return result
 
 def _topic_actions(topic):
-    """Use the ordered format, with a reader for the preceding deployment."""
-    if "actions" in topic:
-        ordered=topic.get("actions")
-        if isinstance(ordered,list) and len(ordered)<=8:
-            for item in ordered:
-                if isinstance(item,dict):
-                    yield item.get("kind"),item
-        return
+    """Read both action lists, including replies that mix the two wire formats."""
+    # Retain the order of an existing flat list, including on a rolling deployment.
+    flat=topic.get("actions")
+    if isinstance(flat,list) and len(flat)<=8:
+        for item in flat:
+            if isinstance(item,dict):
+                yield item.get("kind"),item
+    # A present or empty flat list must never mask separately supplied evidence.
     for kind in ("western","tcm"):
-        old=topic.get(kind,[])
-        if isinstance(old,list) and len(old)<=4:
-            for item in old:
-                if isinstance(item,dict):
+        part=topic.get(kind)
+        if isinstance(part,list) and len(part)<=8:
+            for item in part:
+                if isinstance(item,dict) and item.get("kind",kind)==kind:
                     yield kind,item
+
+def _advice_without_subheading(value):
+    """Only remove a stand-alone display heading. Do not change the source or action."""
+    if not isinstance(value,str) or len(value)>1024:
+        return value
+    heading=r"[ \t#*·•\-]*[【\[]?(?:西医建议|中医建议)[】\]]?[ \t*：:]*"
+    return "\n".join(line for line in value.replace("\r\n","\n").replace("\r","\n").split("\n")
+                     if not re.fullmatch(heading,line)).strip()
 
 def _render_advice(reply,row_number=None,*,markdown=False):
     obj=_advice_doc(reply,row_number)
@@ -2513,7 +2523,7 @@ def _render_advice(reply,row_number=None,*,markdown=False):
         if not isinstance(topic,dict):
             continue
         try:
-            title=_strip_role(_checked_line(topic.get("title"),60)).strip("：: ")
+            title=_strip_role(_checked_line(_advice_without_subheading(topic.get("title")),60)).strip("：: ")
         except BatchAdviceError:
             continue
         if (not title or re.search(r"结合您的情况|(?:中医|西医)(?:特色)?(?:管理)?建议|[《》]|知识库|source_ids",title)
@@ -2529,7 +2539,7 @@ def _render_advice(reply,row_number=None,*,markdown=False):
             if any(src["base"]!=_ADVICE_BASE[kind] for src in actual):
                 continue
             try:
-                text=_strip_role(_checked_line(action.get("text")))
+                text=_strip_role(_checked_line(_advice_without_subheading(action.get("text"))))
             except BatchAdviceError:
                 continue
             if (not text or re.search(r"《|》|(?:中医|西医)(?:特色)?(?:管理)?建议|结合您的情况[：:]|知识库|source_ids",text)):
