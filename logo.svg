@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" width="80" height="80">
+<title>医心守护 · MediMind Care</title>
+<path fill="#008276" d="M40 73C29 63 4 48 4 28 4 9 26 1 40 17 54 1 76 9 76 28 76 48 51 63 40 73Z"/>
+<path fill="#62c8a6" d="M40 17C54 1 76 9 76 28 76 42 64 53 57 59 65 40 50 27 40 17Z"/>
+<path fill="#045b59" d="M4 28Q11 48 35 49T73 41Q66 54 40 73C29 63 4 48 4 28Z"/>
+<path fill="white" d="M35 21h10v9h9v10h-9v9H35v-9h-9V30h9Z"/>
+</svg>

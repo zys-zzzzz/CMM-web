@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 240">
+<defs>
+<linearGradient id="hill" x2=".75" y2="1"><stop stop-color="#78bea3"/><stop offset="1" stop-color="#22958a"/></linearGradient>
+<g id="pine"><path fill="#267970" d="M0 0Q-5 -4 -1 -34Q0 -41 2 -33Q9 -3 0 0"/><path stroke="#195e5c" d="M1 5V-19"/></g>
+<g id="house"><path fill="#fff9eb" d="M0 0v-26l20-16 20 16V0"/><path fill="#f1b485" d="M40 0v-26h28V0"/><path fill="#307771" d="M-5 -25l25-20h28l25 20H39L20 -40 2 -25"/><path fill="#68ada0" d="M12 0v-18h12V0M45 -19h7v10h-7m12 -10h7v10h-7"/></g>
+</defs>
+<circle cx="390" cy="76" r="45" fill="#ffcf88"/>
+<path fill="#fff" opacity=".83" d="M409 73q9-9 19-7 20-34 46-7 22-4 35 14M150 88q10-12 26-9 18-27 37-5 11-1 22 14"/>
+<path fill="#c6e7da" d="M0 184Q100 164 225 108T404 129Q502 101 600 29V240H0"/>
+<path fill="#99d4c2" d="M56 212Q214 179 291 136T423 107Q492 130 600 74V240H56"/>
+<path fill="#7ac3af" d="M100 234Q240 208 386 145L600 94V240Z"/>
+<path fill="#d9eace" d="M30 240Q410 85 600 147V240"/>
+<g fill="none" stroke="#407971" stroke-width="2.3" stroke-linecap="round"><path d="M245 57q9-2 15 6 3-10 14-11M279 38q6-1 9 4 3-6 10-6M298 70q6-2 9 4 3-7 9-7"/></g>
+<use href="#house" transform="translate(259 175) scale(.54)"/><use href="#house" transform="translate(226 180) scale(.38)"/>
+<use href="#pine" transform="translate(352 155) scale(1.6)"/><use href="#pine" transform="translate(365 155) scale(1.2)"/>
+<use href="#pine" transform="translate(508 151) scale(2.1)"/><use href="#pine" transform="translate(525 149) scale(1.45)"/>
+<g transform="translate(382 160)">
+<path fill="#fdfbf0" d="M0 0v-49l31-22 32 22V0"/><path fill="#f5d2a2" d="M63 0v-49h48V0"/>
+<path fill="#156960" d="M-6-47l37-28h49l37 28H62L31-70 1-47"/>
+<path fill="#2a8277" d="M31-75h49l29 22H60Z"/>
+<path fill="#008c7d" d="M28-55h6v7h7v6h-7v7h-6v-7h-7v-6h7Z"/>
+<path fill="#5b9e92" d="M21 0v-26h20V0M7-26h8v14H7M47-26h8v14h-8M70-32h10v15H70M87-32h10v15H87"/>
+<path stroke="white" d="M31 0v-26"/>
+</g>
+<path fill="url(#hill)" d="M0 240Q187 123 334 151Q484 175 600 110V240"/>
+<path fill="#fff0c6" d="M413 157Q300 181 369 196T343 240H240Q412 215 345 203T413 157"/>
+<path fill="#136e66" d="M353 240Q479 165 600 175V240"/>
+<path fill="#4ba38e" d="M0 207Q127 179 310 240H0"/>
+<use href="#pine" transform="translate(550 200) scale(2.2)"/><use href="#pine" transform="translate(576 198) scale(3)"/>
+<use href="#pine" transform="translate(169 216) scale(1.7)"/><use href="#pine" transform="translate(185 217) scale(1.1)"/>
+</svg>
