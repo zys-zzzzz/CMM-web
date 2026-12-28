@@ -41,28 +41,29 @@ scores = assess(values)
 st.title("您的心理健康评估")
 note = "结果反映过去两周的症状，临床诊断需由专业人员评估。"
 st.caption(note)
-lines = ["医心守护 · 心理健康自评", note, ""]
 for name,(n,total,level) in scores.items():
     with st.container(border=True):
         st.markdown(f"**{name}**　 {n} / {total} 分　 ·　 **{level}**")
         st.progress(n/total)
-    lines.append(f"{name}　{n}/{total} 分　{level}")
 if max(sum(values[:7]),sum(values[7:])) >= 10:
     advice = "建议尽快预约精神心理科进一步评估，并向医生说明症状对工作和生活的影响。"
 else:
     advice = "请留意症状变化。如果困扰持续、加重或影响工作生活，请及时寻求专业评估。"
+st.subheader("结果解读与建议")
+frequent = [label for label, value in zip(GAD + PHQ, values) if value >= 2]
+if frequent:
+    st.write("过去两周，您有超过一半的天数受到以下情况困扰。")
+    st.markdown("\n".join(f"- {label}" for label in frequent))
 st.info(advice)
-lines.extend(["",advice])
-st.subheader("指南建议")
 try:
     app, key = st.secrets.get("APP_ID",""), st.secrets.get("DASHSCOPE_API_KEY","")
 except FileNotFoundError:
     app = key = ""
 if s.get("report"):
+    st.subheader("个性化建议")
     st.text(s.report)
-    lines.extend(["","百炼生成内容，供参考",s.report])
 elif not (app and key):
-    st.caption("本地评分模式 · 尚未配置百炼，当前报告仅包含评分和基础提示。")
+    st.caption("当前显示本次自评结果和基础建议。百炼尚未配置，暂时无法生成个性化建议。")
 else:
     consent = st.checkbox("我同意将本次 16 个条目得分、总分和等级发送至阿里云百炼生成建议。")
     if st.button("生成个性化建议",disabled=not consent):
@@ -70,8 +71,7 @@ else:
             with st.spinner("正在请求百炼应用…"):
                 s.report = generate(values,key,app)
         except Exception:
-            st.error("百炼暂未返回建议。请核对网络、应用发布状态和密钥。仍可下载评分报告。")
+            st.error("百炼暂未返回建议。请核对网络、应用发布状态和密钥。您仍可查看上方评估结果。")
         else:
             st.rerun()
-st.download_button("下载当前报告（TXT）","\n".join(lines).encode("utf-8-sig"),"医心守护评估报告.txt","text/plain",type="primary")
 st.button("清空并重新评估",on_click=clear)
