@@ -61,7 +61,22 @@ except FileNotFoundError:
     app = key = ""
 if s.get("report"):
     st.subheader("个性化建议")
-    st.text(s.report)
+    # 评分表直接取自本次问卷。兼容模型在各行之间插入空行。
+    lines = s.report.splitlines()
+    header = next((i for i,line in enumerate(lines)
+                   if line.count("|") >= 3 and "评估项目" in line and "得分" in line), None)
+    if header is None:
+        st.markdown(s.report)
+    else:
+        end = header + 1
+        while end < len(lines) and (not lines[end].strip() or lines[end].count("|") >= 3):
+            end += 1
+        if header:
+            st.markdown("\n".join(lines[:header]))
+        st.table([{"评估项目": name, "实际得分": n, "总分": total, "症状程度": level}
+                  for name, (n, total, level) in scores.items()])
+        if end < len(lines):
+            st.markdown("\n".join(lines[end:]))
 elif not (app and key):
     st.caption("当前显示本次自评结果和基础建议。百炼尚未配置，暂时无法生成个性化建议。")
 else:
