@@ -47,6 +47,36 @@ def actions(lines):
                 paragraph([parts[1]])
             paragraph(body)
 
+def combine_notes(lines):
+    """Collect method-specific cautions within a single card."""
+    marker = re.compile(r"^(?:[-*•]\s+)?(?:\*\*)?注意事项[：:]?(?:\*\*)?[：:]?\s*(.*)$")
+    method, body, notes = "", [], []
+    pending = iter(lines)
+    for raw in pending:
+        line = raw.strip()
+        note = marker.match(line)
+        if note:
+            content = note[1]
+            if not content:
+                content = next((x.strip() for x in pending if x.strip()), "")
+                if content.startswith(("-", "*", "#")):
+                    return lines
+            if not content or re.search("立即求助|紧急|急救|自伤|自杀", content):
+                return lines
+            entry = f"- **{method}**　{content}" if method else "- "+content
+            if entry not in notes:
+                notes.append(entry)
+            body.append("")
+            continue
+        heading = re.match(r"^(?:[-•]\s+|\d+[、.]\s*)?\*\*([^*]+)\*\*",line)
+        if heading:
+            label = heading[1].rstrip("：:")
+            if label not in ("实施方式","建议频率","调节方法","具体做法","怎么做","方法","频率","目的"):
+                method = label
+        body.append(raw)
+    return body+["","**注意事项**","",*notes] if notes else lines
+
+
 def render_report(text, scores):
     sections = list(groups(text))
     shown = False
@@ -78,7 +108,7 @@ def render_report(text, scores):
             elif name in ("心理调适","生活方式管理","中医特色调适","就医与随访"):
                 with st.container(border=True):
                     st.markdown("#### "+title)
-                    paragraph(cleaned)
+                    paragraph(combine_notes(cleaned) if name != "就医与随访" else cleaned)
             else:
                 if title and "评估报告" not in title:
                     st.markdown("#### "+title)
