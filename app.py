@@ -1,7 +1,7 @@
 import streamlit as st
 from assessment import GAD, PHQ, assess
 from bailian_api import generate
-from report_view import render_report, render_practices
+from report_view import render_report
 
 from pathlib import Path
 from base64 import b64encode
@@ -19,6 +19,9 @@ def banner(label, title, subtitle):
     st.html(f'<div class="hero"><img alt="" src="{image("valley.svg")}"><article><span>{label}</span><strong>{title}</strong><div>{subtitle}</div></article></div>')
 
 s = st.session_state
+def request_report():
+    s.requested = True
+
 def clear():
     s.clear()
 
@@ -53,44 +56,47 @@ if "answers" not in s:
 values = s.answers
 scores = assess(values)
 banner("自评报告　/　已完成 16 题","您的心理健康评估","结果反映过去两周的症状，临床诊断需由专业人员评估。")
-cards = "".join(
-    f'<article><b>{name}</b><section><strong>{n}</strong><small> / {total} 分</small><em>{level}</em></section>'
-    f'<div class="track"><i style="width:{100*n/total}%"></i></div></article>'
-    for name,(n,total,level) in scores.items()
-)
-st.html(f'<div class="chips">{cards}</div>')
-if max(sum(values[:7]),sum(values[7:])) >= 10:
-    advice = "建议尽快预约精神心理科进一步评估，并向医生说明症状对工作和生活的影响。"
-else:
-    advice = "请留意症状变化。如果困扰持续、加重或影响工作生活，请及时寻求专业评估。"
-st.subheader("本次自评提示")
-frequent = [label for label, value in zip(GAD + PHQ, values) if value >= 2]
-if frequent:
-    st.write("过去两周，您有超过一半的天数受到以下情况困扰。")
-    st.markdown("\n".join(f"- {label}" for label in frequent))
-st.info(advice)
 try:
     app, key = st.secrets.get("APP_ID",""), st.secrets.get("DASHSCOPE_API_KEY","")
 except FileNotFoundError:
     app = key = ""
-if s.get("report"):
-    st.progress(1.0, text="3 / 3　评估建议已生成")
-    st.subheader("个性化建议")
-    render_report(s.report, scores)
-elif not (app and key):
-    st.caption("当前显示本次自评结果和基础建议。百炼尚未配置，暂时无法生成个性化建议。")
-else:
-    consent = st.checkbox("我同意将本次 16 个条目得分、总分和等级发送至阿里云百炼生成建议。")
-    if st.button("生成个性化建议",disabled=not consent):
-        progress = st.progress(1/3, text="1 / 3　正在整理量表结果")
+if s.pop("requested", False) and app and key:
+    with st.empty().container():
+        progress = st.progress(33, text="33%　正在整理量表结果")
         try:
-            progress.progress(2/3, text="2 / 3　正在请求百炼生成建议")
-            with st.spinner("等待百炼返回报告，请稍候…",show_time=True):
+            progress.progress(67, text="67%　正在请求百炼生成建议")
+            with st.spinner("等待百炼返回报告，请稍候…",show_time=False):
                 s.report = generate(values,key,app)
         except Exception:
             progress.empty()
             st.error("百炼暂未返回建议。请核对网络、应用发布状态和密钥。您仍可查看上方评估结果。")
         else:
-            st.rerun()
-render_practices(values)
+            progress.empty()
+
+if not s.get("report") or "评估结果" not in s.report:
+    cards = "".join(
+        f'<article><b>{name}</b><section><strong>{n}</strong><small> / {total} 分</small><em>{level}</em></section>'
+        f'<div class="track"><i style="width:{100*n/total}%"></i></div></article>'
+        for name,(n,total,level) in scores.items()
+    )
+    st.html(f'<div class="chips">{cards}</div>')
+    if max(sum(values[:7]),sum(values[7:])) >= 10:
+        advice = "建议尽快预约精神心理科进一步评估，并向医生说明症状对工作和生活的影响。"
+    else:
+        advice = "请留意症状变化。如果困扰持续、加重或影响工作生活，请及时寻求专业评估。"
+    st.subheader("本次自评提示")
+    frequent = [label for label, value in zip(GAD + PHQ, values) if value >= 2]
+    if frequent:
+        st.write("过去两周，您有超过一半的天数受到以下情况困扰。")
+        st.markdown("\n".join(f"- {label}" for label in frequent))
+    st.info(advice)
+if s.get("report"):
+    st.progress(1.0, text="100%　评估建议已生成")
+    render_report(s.report, scores)
+elif not (app and key):
+    st.caption("当前显示本次自评结果和基础建议。百炼尚未配置，暂时无法生成个性化建议。")
+else:
+    consent = st.checkbox("我同意将本次 16 个条目得分、总分和等级发送至阿里云百炼生成建议。")
+    st.button("生成个性化建议",disabled=not consent, on_click=request_report)
+
 st.button("清空并重新评估",on_click=clear)

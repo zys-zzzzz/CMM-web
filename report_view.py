@@ -47,55 +47,39 @@ def actions(lines):
                 paragraph([parts[1]])
             paragraph(body)
 
-def render_report(text,scores):
+def render_report(text, scores):
+    sections = list(groups(text))
+    shown = False
     with st.container(key="guidance"):
-        for title,lines in groups(text):
-            header = next((i for i,line in enumerate(lines)
-                           if line.count("|")>=3 and "评估项目" in line and "得分" in line),None)
-            if header is not None:
-                end = header+1
-                while end<len(lines) and (not lines[end].strip() or lines[end].count("|")>=3):
-                    end+=1
-                paragraph(lines[:header])
-                with st.expander("查看完整评分表"):
-                    st.table([{"评估项目":name,"实际得分":n,"总分":total,"症状程度":level}
-                              for name,(n,total,level) in scores.items()])
-                paragraph(lines[end:])
-            elif re.match(r"^(参考|引用|证据来源)",title):
-                with st.expander(title):
-                    paragraph(lines)
-            elif re.search("复测|就医|转介|随访|安全|求助|专业评估",title):
+        for title, lines in sections:
+            name = re.sub(r"^[(（]?\d+[)）.、．]\s*", "", title)
+            cleaned = []
+            inside = False
+            for line in lines:
+                if line.count("|") >= 3 and "得分" in line and "项目" in line:
+                    inside = True
+                if inside and (not line.strip() or line.count("|") >= 3):
+                    continue
+                inside = False
+                cleaned.append(line)
+            if re.match(r"^(参考|引用|证据来源)",name):
+                st.subheader("三、参考指南及循证依据")
+                paragraph(cleaned)
+            elif "评估结果" in name or name in ("量表评分","量表得分"):
+                if not shown:
+                    st.subheader("一、心理健康评估结果与解读")
+                    st.table([{"评估项目":n,"实际得分":v,"总分":total,"症状程度":grade}
+                              for n,(v,total,grade) in scores.items()])
+                    shown = True
+                paragraph(cleaned)
+            elif name == "个性化心理健康管理建议":
+                st.subheader("二、个性化心理健康管理建议")
+                actions(cleaned)
+            elif name in ("心理调适","生活方式管理","中医特色调适","就医与随访"):
                 with st.container(border=True):
                     st.markdown("#### "+title)
-                    paragraph(lines)
-            elif "建议" in title or "行动" in title or "调适" in title or not title:
-                if title:
-                    st.markdown("#### "+title)
-                actions(lines)
+                    paragraph(cleaned)
             else:
-                if title and (any(line.strip() for line in lines) or "报告" not in title):
+                if title and "评估报告" not in title:
                     st.markdown("#### "+title)
-                paragraph(lines)
-
-def render_practices(values):
-    st.subheader("中医情志调适")
-    st.caption("日常自助选项 · 选择一种感觉舒适的方式即可。需要专业评估时，请优先安排就诊。")
-    if max(values[1:3]) >= 2:
-        action = "当同一件事反复占据思绪时，先写下下一步能做的一件小事。随后放下纸笔，散步片刻，把注意力放在沿途的景色和脚步上。"
-    elif max(values[7:9]) >= 2:
-        action = "从以前喜欢的事里挑一件容易开始的，例如读一页书、画几笔或给朋友打个电话。留意做完后心情有什么变化。"
-    else:
-        action = "结束工作后，给自己留一段安静时间。可以散步、看书或画画，把注意力从工作转到眼前的活动上。"
-    when = "如果准备入睡，可先在睡前安静坐好，听完关掉播放设备，避免整夜播放。" if values[9]>=2 else "在安静、安全的休息时间，坐稳后听一小段，留意呼吸和肩颈是否放松。"
-    with st.container(border=True):
-        st.markdown("**01　情志调节 · 移情易性**")
-        st.write(action)
-    with st.container(border=True):
-        st.markdown("**02　五音疗法 · 自选聆听**")
-        st.write("从以宫、商、角、徵、羽为基础的五声调式音乐里，选一段自己喜欢的舒缓器乐曲。"+when)
-        st.caption("音量以轻柔舒适为宜。若更烦躁、心情变差或耳部不适，请停止聆听。")
-    st.caption("以上是日常放松练习。量表得分仅用于提示关注的感受，具体中医辨证请咨询中医师。")
-    with st.expander("调适练习参考资料"):
-        st.markdown("[辽宁省卫生健康委 · 情志调养](https://wsjk.ln.gov.cn/wsjk/index/syxwxx/jkkp/sljqyjk/2025050210130988919/index.shtml)　"
-                    "[北京市中医药管理局 · 中医情志调节实践](https://zyj.beijing.gov.cn/zyyxw/202604/t20260415_4582410.html)　"
-                    "[NCCIH · 音乐与健康](https://www.nccih.nih.gov/health/music-and-health-what-you-need-to-know)")
+                paragraph(cleaned)
