@@ -1,3 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor, wait
+from math import exp
+from time import monotonic, sleep
 import streamlit as st
 from assessment import GAD, PHQ, assess
 from bailian_api import generate
@@ -60,18 +63,33 @@ try:
     app, key = st.secrets.get("APP_ID",""), st.secrets.get("DASHSCOPE_API_KEY","")
 except FileNotFoundError:
     app = key = ""
+def generate_with_progress(bar):
+    # The API returns a complete report only. Keep estimated progress below 100.
+    start = monotonic()
+    percent = 0
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        task = pool.submit(generate, values, key, app)
+        while not wait([task], timeout=0.12).done:
+            target = int(96 * (1 - exp(-(monotonic() - start) / 20)))
+            if percent < target:
+                percent += 1
+                bar.progress(percent, text=f"{percent}%　正在生成建议（预估进度）")
+        result = task.result()
+    for step in range(1, 13):
+        value = percent + (100 - percent) * step // 13
+        bar.progress(value, text=f"{value}%　正在整理报告")
+        sleep(0.04)
+    return result
+
+
+bar = st.empty()
 if s.pop("requested", False) and app and key:
-    with st.empty().container():
-        progress = st.progress(33, text="33%　正在整理量表结果")
-        try:
-            progress.progress(67, text="67%　正在请求百炼生成建议")
-            with st.spinner("等待百炼返回报告，请稍候…",show_time=False):
-                s.report = generate(values,key,app)
-        except Exception:
-            progress.empty()
-            st.error("百炼暂未返回建议。请核对网络、应用发布状态和密钥。您仍可查看上方评估结果。")
-        else:
-            progress.empty()
+    bar.progress(0, text="0%　正在准备评估")
+    try:
+        s.report = generate_with_progress(bar)
+    except Exception:
+        bar.empty()
+        st.error("百炼暂未返回建议。请核对网络、应用发布状态和密钥。您仍可查看评分结果。")
 
 if not s.get("report") or "评估结果" not in s.report:
     cards = "".join(
@@ -91,7 +109,7 @@ if not s.get("report") or "评估结果" not in s.report:
         st.markdown("\n".join(f"- {label}" for label in frequent))
     st.info(advice)
 if s.get("report"):
-    st.progress(1.0, text="100%　评估建议已生成")
+    bar.progress(100, text="100%　评估建议已生成")
     render_report(s.report, scores)
 elif not (app and key):
     st.caption("当前显示本次自评结果和基础建议。百炼尚未配置，暂时无法生成个性化建议。")
