@@ -1,6 +1,7 @@
 """Format the published agent's Markdown and plain-text reports."""
 import re
 import streamlit as st
+from bailian_api import listening_tip, MUSIC_SOURCE
 
 HEAD = re.compile(r"^(?:[一二三四五六七八九十]+[、.．]|第[一二三四五六七八九十]+部分[ ：:]*)\s*(.+)$")
 ITEM = re.compile(r"^(?:\d{1,2}[.、．)）]\s*|[（(]\d{1,2}[)）]\s*|[-*] +(?=\*\*))(.+)$")
@@ -58,6 +59,12 @@ FIELD = re.compile(
 def render_report(text, scores):
     sections = groups("\n".join(FIELD.sub("", line) for line in text.splitlines()))
     shown = False
+    music_added = False
+    safe_for_music = not re.search("急救|紧急求助|自伤风险|自杀风险|不宜聆听|不建议听|暂停聆听",text)
+    def music_example():
+        st.markdown("**五音聆听 · 可选曲目**")
+        st.write(listening_tip())
+        st.caption(f"[曲目出处 · 北京市中医药管理局]({MUSIC_SOURCE})")
     with st.container(key="guidance"):
         for title, lines in sections:
             name = re.sub(r"^[(（]?\d+[)）.、．]\s*", "", title)
@@ -71,6 +78,9 @@ def render_report(text, scores):
                 inside = False
                 cleaned.append(line)
             if re.match(r"^(参考|引用|证据来源)",name):
+                if shown and safe_for_music and not music_added:
+                    music_example()
+                    music_added = True
                 st.subheader("三、参考指南及循证依据")
                 paragraph(cleaned)
             elif "评估结果" in name or name in ("量表评分","量表得分"):
@@ -87,6 +97,10 @@ def render_report(text, scores):
                 with st.container(border=True):
                     st.markdown("#### "+title)
                     paragraph(cleaned)
+                    if name == "中医特色调适" and safe_for_music and not music_added:
+                        if not any(t in text for t in ("《春江花月夜》","《梅花三弄》","《月儿高》")):
+                            music_example()
+                        music_added = True
             else:
                 if title and "评估报告" not in title:
                     st.markdown("#### "+title)

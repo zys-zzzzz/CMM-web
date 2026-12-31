@@ -4,6 +4,7 @@ from time import monotonic, sleep
 import streamlit as st
 from assessment import GAD, PHQ, assess
 from bailian_api import generate
+from chat_view import chat_panel
 from report_view import render_report
 
 from pathlib import Path
@@ -16,7 +17,7 @@ def image(name):
 
 st.set_page_config(page_title="医心守护 · MediMind Care", page_icon="🌿",layout="wide")
 st.html(f"<style>{(ROOT / 'style.css').read_text(encoding='utf-8')}</style>")
-st.html(f'<div class="brand"><img alt="" src="{image("logo.svg")}"><div><b>医心守护</b><small>MediMind Care</small></div><aside>乡村医生心理自评</aside></div>')
+st.html(f'<div class="brand"><img alt="" src="{image("logo.svg")}"><div><b>医心守护</b><small>MediMind Care</small></div><aside>心理自评与问答</aside></div>')
 
 def banner(label, title, subtitle):
     st.html(f'<div class="hero"><img alt="" src="{image("valley.svg")}"><article><span>{label}</span><strong>{title}</strong><div>{subtitle}</div></article></div>')
@@ -33,8 +34,36 @@ def submit():
     if None not in values and values[-1] == 0:
         s.answers = values
 
+try:
+    app, key = st.secrets.get("APP_ID",""), st.secrets.get("DASHSCOPE_API_KEY","")
+except FileNotFoundError:
+    app = key = ""
+
+def open_chat():
+    s.chat_mode = True
+
+def back():
+    s.chat_mode = False
+    if s.get("share_scores"):
+        s.pop("dialog", None)
+        s.pop("share_scores", None)
+        s.pop("dialog_shared", None)
+
+if s.get("chat_mode"):
+    # Retain partially completed answers while Streamlit hides their widgets.
+    for i in range(16):
+        name = f"q{i}"
+        if name in s:
+            s[name] = s[name]
+    st.button("← 返回评估结果" if "answers" in s else "← 返回问卷", on_click=back)
+    banner("心理健康问答", "有什么想聊的？", "可以从最近的感受说起，也可以直接提问。")
+    chat_panel(st.secrets.get("CHAT_APP_ID") or app if key else app, key)
+    st.stop()
+
 if "answers" not in s:
     banner("心理健康自评　/　共 16 题", "过去两周，您感觉怎么样？","请按每种情况困扰您的频率，选择最符合的选项。")
+    if not s.get("q15"):
+        st.button("直接提问　→　心理健康问答", on_click=open_chat, width="stretch")
     count = sum(s.get(f"q{i}") is not None for i in range(16))
     st.html(f'<div class="meter" role="progressbar" aria-label="答题进度" aria-valuemin="0" aria-valuemax="16" aria-valuenow="{count}">答题进度<div class="track"><i style="width:{100*count/16}%"></i></div><b>{count} / 16</b></div>')
     answers = []
@@ -59,10 +88,6 @@ if "answers" not in s:
 values = s.answers
 scores = assess(values)
 banner("自评报告　/　已完成 16 题","您的心理健康评估","结果反映过去两周的症状，临床诊断需由专业人员评估。")
-try:
-    app, key = st.secrets.get("APP_ID",""), st.secrets.get("DASHSCOPE_API_KEY","")
-except FileNotFoundError:
-    app = key = ""
 def generate_with_progress(bar):
     # The API returns a complete report only. Keep estimated progress below 100.
     start = monotonic()
@@ -117,4 +142,5 @@ else:
     consent = st.checkbox("我同意将本次 16 个条目得分、总分和等级发送至阿里云百炼生成建议。")
     st.button("生成个性化建议",disabled=not consent, on_click=request_report)
 
+st.button("继续提问　→　心理健康问答", on_click=open_chat, width="stretch")
 st.button("清空并重新评估",on_click=clear)
