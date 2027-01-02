@@ -101,7 +101,7 @@ def portal_body(prompt, mode, session_id=None, manifest=None, lifestyle=None):
     role = (
         "当前为个人使用入口。面向本人回答。普通咨询先直接给出健康建议，不强制填写表单。"
         if mode == "personal" else
-        "当前为医务人员群体使用入口。面向医务人员回答，提供人群管理、复核和随访工作建议。"
+        "当前为医务人员批量评估入口。面向医务人员回答，提供人群管理、复核和随访工作建议。"
     )
     data = {"prompt": role + "\n" + prompt}
     if session_id:
@@ -110,7 +110,7 @@ def portal_body(prompt, mode, session_id=None, manifest=None, lifestyle=None):
         if link_expired(manifest):
             raise InputError("文件链接已过期，请重新提交表单或重新准备上传。")
         if mode == "personal" and manifest.get("records") != 1:
-            raise InputError("个人入口仅允许一条记录，请使用群体入口处理多人表格。")
+            raise InputError("个人入口仅允许一条记录，请使用批量评估入口处理多人表格。")
         clean_lifestyle = {}
         if mode == "personal":
             for key, value in (lifestyle or {}).items():
@@ -141,7 +141,7 @@ def portal_body(prompt, mode, session_id=None, manifest=None, lifestyle=None):
             )
         else:
             data["prompt"] += (
-                "\n群体入口不得读取、打印或向模型传送逐人输入、逐人概率或高风险名单。"
+                "\n批量评估入口不得读取、打印或向模型传送逐人输入、逐人概率或高风险名单。"
                 "只使用脚本实际返回的summary报告人数、高风险人数与比例和范围警告人数；"
                 "导出本次result.csv及followup.csv，后者是按模型阈值筛出的待复核清单，不是诊断或完成随访。"
                 "向医务人员建议复核输入和适用范围、对高风险记录进行联系评估、建立随访计划、记录处置和复评。"
@@ -302,7 +302,9 @@ st.markdown("""<style>
 </style>""", unsafe_allow_html=True)
 
 selected = st.session_state.get("assessment_view", "工作台")
-mode = {"工作台": "home", "个人评估": "personal", "群体评估": "group"}[selected]
+if selected == "群体评估":  # Preserve open sessions after the label change.
+    selected = "批量评估"
+mode = {"工作台": "home", "个人评估": "personal", "批量评估": "group"}[selected]
 
 with st.sidebar:
     st.markdown('<div class="cmm-brand"><span class="cmm-logo" aria-hidden="true"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M2 16h8l4-11 5 22 4-11h7"/></svg></span><div><div>CMM-SCREEN</div><div class="cmm-brand-caption">老年心血管代谢性共病风险分层与健康管理助手</div></div></div>', unsafe_allow_html=True)
@@ -324,14 +326,14 @@ with st.sidebar:
     st.caption("当前模型仅用于65岁及以上人群，需完整28项数据。风险分类不代替诊断。")
     with st.expander("隐私与使用提示"):
         st.write("个人版：提交评估后，本次表单及计算结果用于百炼风险解释和个人建议。请勿在表单或对话中填写身份信息。")
-        st.write("群体版：原始记录与逐人结果保留在文件处理链路中；对话只展示人群汇总，名单交医务人员下载。")
+        st.write("批量评估：原始记录与逐人结果保留在文件处理链路中；对话只展示人群汇总，名单交医务人员下载。")
         st.write("切换入口使用独立对话。清空对话不自动删除OSS或百炼宿主文件。")
         st.caption("请勿在聊天中粘贴患者身份信息。")
 
 title, description = {
     "home": ("CMM-SCREEN", "老年心血管代谢性共病风险分层与健康管理助手"),
     "personal": ("个人风险评估", "填写体检指标，查看个人风险分层与健康管理建议。"),
-    "group": ("群体风险评估", "上传体检表，生成逐人评估结果及高风险待复核清单。"),
+    "group": ("批量评估", "上传体检表，生成逐人评估结果及高风险待复核清单。"),
 }[mode]
 hero_art = """<svg class="cmm-hero-art" viewBox="0 0 600 220" preserveAspectRatio="none" aria-hidden="true">
 <defs><linearGradient id="mist" x2="0" y2="1"><stop stop-color="#fffde2"/><stop offset="1" stop-color="#fff6ce" stop-opacity=".1"/></linearGradient></defs>
@@ -353,12 +355,12 @@ if mode == "home":
     st.subheader("选择服务入口")
     cards = (
         ("个人评估", '<circle cx="16" cy="10" r="6"/><path d="M5 28v-2a11 8 0 0 1 22 0v2"/>', "参照个人体检报告填写指标，查看风险分层和健康建议。"),
-        ("群体评估", '<circle cx="12" cy="11" r="5"/><path d="M2 27v-2a10 7 0 0 1 20 0v2M21 6a5 5 0 0 1 0 10m3 3q6 1 6 8"/>', "供医务人员批量上传体检表，下载逐人结果和待复核清单。"),
+        ("批量评估", '<circle cx="12" cy="11" r="5"/><path d="M2 27v-2a10 7 0 0 1 20 0v2M21 6a5 5 0 0 1 0 10m3 3q6 1 6 8"/>', "供医务人员批量上传体检表，下载逐人结果和待复核清单。"),
     )
     for column, (entry, icon, detail) in zip(st.columns(2, gap="medium"), cards):
         with column:
             st.markdown(
-                f'<div class="cmm-entry {"cmm-group" if entry == "群体评估" else "cmm-person"}"><span class="cmm-entry-icon" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">{icon}</svg></span>'
+                f'<div class="cmm-entry {"cmm-group" if entry == "批量评估" else "cmm-person"}"><span class="cmm-entry-icon" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">{icon}</svg></span>'
                 f'<h3>{entry}</h3><p>{detail}</p></div>',
                 unsafe_allow_html=True,
             )
@@ -440,13 +442,13 @@ else:
     signature = (hashlib.sha256(uploaded.getvalue()).hexdigest(), sheet) if uploaded is not None else None
     if signature != state["file_signature"]:
         state.update(manifest=None, file_signature=signature, request_sent=False)
-    st.caption("请上传已获处理授权的数据。点击准备并上传后，所需字段经私有 OSS 交由百炼 Skill 计算。逐人结果通过文件交付，对话使用群体统计。")
+    st.caption("请上传已获处理授权的数据。点击准备并上传后，所需字段经私有 OSS 交由百炼 Skill 计算。逐人结果通过文件交付，对话使用汇总统计。")
     columns = st.columns(2)
     with columns[0]:
         prepare = st.button("↑ 准备并上传", type="primary", use_container_width=True,
             disabled=uploaded is None or not excel_ok)
     with columns[1]:
-        calculate = st.button("▶ 开始群体风险评估", use_container_width=True,
+        calculate = st.button("▶ 开始批量评估", use_container_width=True,
             disabled=state["manifest"] is None or state["request_sent"] or prepare)
     if prepare:
         state.update(manifest=None, request_sent=False)
@@ -455,7 +457,7 @@ else:
             data, records = prepare_table(uploaded.getvalue(), Path(uploaded.name).suffix.lower(), sheet)
             with st.spinner("正在校验并上传…"):
                 state["manifest"] = upload(data, records)
-            st.success(f"已准备{records}条数据并核对文件完整性。请点击开始群体风险评估。")
+            st.success(f"已准备{records}条数据并核对文件完整性。请点击开始批量评估。")
             st.rerun()
         except (InputError, UploadError) as exc:
             st.error(str(exc))
@@ -467,18 +469,18 @@ else:
         data, _ = prepare_table(uploaded.getvalue(), Path(uploaded.name).suffix.lower(), sheet)
         plan, bundle = graph_bundle(data)
         calculation = {"manifest": state["manifest"], "lifestyle": None, "plan": plan, "knowledge": bundle,
-            "prompt": "请对本次数据执行群体CMM评估，报告实际统计，导出逐人结果和高风险待随访清单，并给医务人员管理建议。"}
+            "prompt": "请对本次数据执行CMM批量评估，报告实际统计，导出逐人结果和高风险待随访清单，并给医务人员管理建议。"}
     st.caption("输入中的姓名、ID等额外列会在上传前去除。医务人员需自己保存原表，按数据行号对应结果。清单不是已完成随访。")
 
 if calculation:
     state.update(messages=[], session_id=None, knowledge=calculation["knowledge"])
 show_knowledge(state.get("knowledge"))
 st.divider()
-st.subheader("个人结果与健康咨询" if mode == "personal" else "群体结果与管理建议")
+st.subheader("个人结果与健康咨询" if mode == "personal" else "批量评估结果与管理建议")
 for message in state["messages"]:
     with st.chat_message(message["role"], avatar="📋" if message["role"] == "assistant" else "👤"):
         show_answer(message["content"]) if message["role"] == "assistant" else st.markdown(message["content"])
-typed = st.chat_input("也可以直接咨询健康管理问题" if mode == "personal" else "咨询群体管理、复核或随访工作")
+typed = st.chat_input("也可以直接咨询健康管理问题" if mode == "personal" else "咨询人群管理、复核或随访工作")
 prompt = calculation["prompt"] if calculation else typed
 if prompt:
     try:
