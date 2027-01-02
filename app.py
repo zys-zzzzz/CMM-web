@@ -222,99 +222,82 @@ def show_answer(answer):
 
 st.set_page_config(page_title="CMM-SCREEN", page_icon="📋", layout="wide", initial_sidebar_state="auto")
 st.markdown("""<style>
-:root {
-    --cmm-bg:#f4f5fc;
-    --cmm-ink:#262c4e;
-    --cmm-muted:#515976;
-    --cmm-border:#dce0f2;
-    --cmm-primary:#4e54b5;
+ 
+:root { --ink:#153c41; --muted:#526c73; --line:#dce8e7; --accent:#08786f; }
+.stApp {background:#f4f8f8;color:var(--ink);color-scheme:light}
+.stApp :is(h1,h2,h3,h4,p,label,button,textarea),.cmm-brand,.cmm-hero,.cmm-entry {
+    font-family:"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;
 }
-.stApp { background:var(--cmm-bg); color:var(--cmm-ink); }
-.stApp :is(h1,h2,h3,h4,p,label,button,textarea) {
-    font-family:"Microsoft YaHei","PingFang SC",sans-serif;
+[data-testid="stHeader"] {background:#f4f8f8eb}
+[data-testid="stMainBlockContainer"],.block-container {
+    max-width:1180px;padding:4.6rem clamp(24px,4vw,64px) 3rem;
 }
-[data-testid="stHeader"] { background:rgba(244,245,252,.96); }
-[data-testid="stMainBlockContainer"], .block-container {
-    max-width:1160px; padding-top:5.5rem; padding-bottom:2rem;
+[data-testid="stSidebar"] {background:white;border-right:1px solid var(--line);color:var(--ink)}
+.cmm-brand {display:flex;gap:12px;align-items:center;font-size:18px;font-weight:700;color:var(--ink)}
+.cmm-brand-caption {font-size:12px;color:var(--muted);font-weight:400;line-height:1.65;margin-top:4px}
+.cmm-logo,.cmm-entry-icon {display:grid;place-items:center;border-radius:15px;flex:none}
+.cmm-logo {width:46px;height:46px;background:var(--accent);color:white}
+.cmm-hero {position:relative;isolation:isolate;overflow:hidden;border-radius:24px;
+    background:linear-gradient(110deg,#daf3ef,#e9f8f5 45%,#a8e1da);padding:34px 4%;border:1px solid #cce8e3}
+.cmm-hero-art {position:absolute;right:0;bottom:0;height:100%;width:62%;z-index:-1;
+    mask-image:linear-gradient(to right,transparent,#000 48%)}
+.cmm-hero h1 {font-size:clamp(28px,3vw,40px);color:#103e41;line-height:1.2;padding:0;margin:0 0 10px}
+.cmm-hero:not(.cmm-home) {margin-bottom:18px}
+.cmm-home h1 {font-size:clamp(34px,3.6vw,50px);letter-spacing:-.035em}
+.cmm-hero p {color:#28565b;font-size:clamp(15px,1.3vw,18px);margin:0;line-height:1.7;max-width:65%}
+.cmm-facts {display:flex;gap:10px;margin-top:22px}
+.cmm-facts span {padding:5px 12px;background:#ffffffcc;border-radius:20px;color:#19625c;font-size:13px}
+.stApp h3 {color:var(--ink);font-size:22px;padding:22px 0 14px}
+[data-testid="stColumn"]:has(.cmm-entry) {
+    --soft:#e0f5ef; background:white;border:1px solid var(--line);border-radius:21px;
+    padding:clamp(19px,2.2vw,32px);box-shadow:0 6px 22px #163e4808;
 }
-[data-testid="stSidebar"] { background:#fff; border-right:1px solid var(--cmm-border); }
-.cmm-brand {
-    display:flex; align-items:center; gap:11px; margin-bottom:14px;
-    color:var(--cmm-ink); font-size:17px; font-weight:700;
-}
-.cmm-brand-caption {
-    color:var(--cmm-muted); font-size:12px; font-weight:400;
-    line-height:1.55; margin-top:4px;
-}
-.cmm-logo {
-    display:grid; place-items:center; width:42px; height:42px; flex:none;
-    border-radius:9px; background:#444aa1; color:#fff; font-size:11px; letter-spacing:.04em;
-}
-.cmm-hero {
-    display:flex; align-items:center; justify-content:space-between; gap:24px;
-    background:linear-gradient(115deg,#3444a4 0%,#6150ad 68%,#8170c1 100%);
-    border-radius:26px; padding:28px 36px; margin-bottom:16px;
-    box-shadow:0 12px 34px #3444a41a;
-}
-.cmm-hero h1 { margin:0 0 10px; padding:0; color:#fff; font-size:clamp(1.6rem,3vw,2.25rem); line-height:1.35; }
-.cmm-hero p { margin:0; color:#eef0ff; font-size:16px; line-height:1.7; }
-.cmm-hero-art { width:190px; height:152px; flex:none; }
-.cmm-entry {
-    display:flex; flex-direction:column; gap:12px; background:#fff; padding:26px;
-    border:1px solid #dce0f4; border-radius:21px; min-height:190px; margin-bottom:14px;
-    box-shadow:0 6px 22px #3346a809;
-}
-.cmm-entry-icon {
-    display:grid; place-items:center; width:38px; height:38px; border-radius:10px;
-    background:#eeeffb; color:#5258b1; font-size:23px;
-}
-.cmm-entry h3 { margin:0; padding:0; color:#2a305e; font-size:1.25rem; }
-.cmm-entry p { margin:0; color:#515976; font-size:15px; line-height:1.8; }
-[data-testid="stForm"] {
-    background:#fff; border:1px solid var(--cmm-border);
-    border-radius:14px; padding:clamp(12px,3vw,24px);
-}
-[data-testid="stForm"] h4 {
-    color:#373d80; border-bottom:1px solid #e5e7f5; margin-bottom:8px; padding-bottom:8px;
-}
-[data-testid="stCaptionContainer"] p { color:var(--cmm-muted); line-height:1.6; }
-:is([data-testid="stButton"],[data-testid="stFormSubmitButton"],[data-testid="stDownloadButton"]) button {
-    border:1px solid var(--cmm-border); border-radius:8px; min-height:42px;
-    background:#fff; color:#343a6e;
-}
-:is([data-testid="stButton"],[data-testid="stFormSubmitButton"],[data-testid="stDownloadButton"]) button:hover:not(:disabled) {
-    background:#eff0fc; border-color:#858ac8; color:#383e93;
-}
-:is([data-testid="stButton"],[data-testid="stFormSubmitButton"]) button[kind="primary"]:not(:disabled) {
-    background:var(--cmm-primary); border-color:var(--cmm-primary); color:#fff;
-}
-:is([data-testid="stButton"],[data-testid="stFormSubmitButton"]) button[kind="primary"]:hover:not(:disabled) {
-    background:#3f459d; border-color:#3f459d; color:#fff;
-}
-[data-testid="stFileUploaderDropzone"] {
-    background:#fff; border:1px dashed #a0a6d1; border-radius:12px;
-}
+[data-testid="stColumn"]:has(.cmm-group) {--accent:#3564b2;--soft:#e9f1ff}
+.cmm-entry-icon {width:54px;height:54px;color:var(--accent);background:var(--soft)}
+.cmm-entry h3 {font-size:22px;margin:0;padding:18px 0 9px}
+.cmm-entry p {color:var(--muted);font-size:15px;line-height:1.8;margin:0 0 8px;min-height:3.6em}
+[data-testid="stForm"],[data-testid="stChatMessage"],[data-testid="stExpander"] {
+    background:white;border:1px solid var(--line);border-radius:16px}
+[data-testid="stExpander"] details {border:0}
+[data-testid="stForm"] {padding:clamp(16px,3vw,32px)}
+[data-testid="stForm"] h4 {color:#116960;border-bottom:1px solid var(--line);padding:10px 0;margin-bottom:6px}
+[data-testid="stCaptionContainer"],[data-testid="stCaptionContainer"] p {color:var(--muted)!important;line-height:1.75}
+:is(.stButton,.stDownloadButton,.stFormSubmitButton) button {
+    border:1px solid #cddfde;background:white;border-radius:11px;min-height:45px;color:#175752}
+:is(.stButton,.stDownloadButton,.stFormSubmitButton) button:hover:enabled {
+    border-color:var(--accent);color:var(--accent);background:#f2faf9}
+:is(.stButton,.stFormSubmitButton) button[kind*="primary" i]:enabled {
+    background:var(--accent);color:white;border-color:var(--accent)}
+:is(.stButton,.stFormSubmitButton) button[kind*="primary" i]:enabled:hover {filter:brightness(.9);color:white}
+[data-testid="stColumn"]:has(.cmm-entry) button::after {content:"→";font-size:20px;margin-left:6px}
+[data-testid="stFileUploaderDropzone"] {background:white;border:1.5px dashed #86bcb7;border-radius:16px;padding:24px}
 [data-testid="stFileUploaderDropzoneInstructions"] > div > span:first-child { font-size:0; }
 [data-testid="stFileUploaderDropzoneInstructions"] > div > span:first-child::after {
     content:"拖入体检表，或点击选择文件"; font-size:14px;
 }
-[data-testid="stFileUploaderDropzoneInstructions"] small { font-size:0; }
-[data-testid="stFileUploaderDropzoneInstructions"] small::after { content:"CSV / XLSX"; font-size:12px; }
+[data-testid="stFileUploaderDropzoneInstructions"] > div > :nth-child(2) {display:none}
+[data-testid="stFileUploaderDropzoneInstructions"] > div::after {content:"CSV / XLSX · 最大 5 MiB";display:block;font-size:13px;color:var(--muted);margin-top:5px}
+
 [data-testid="stFileUploaderDropzone"] button { font-size:0; }
 [data-testid="stFileUploaderDropzone"] button::after { content:"选择文件"; font-size:14px; }
-[data-testid="stChatMessage"] {
-    background:#fff; border:1px solid var(--cmm-border); border-radius:12px;
+[data-testid="stChatMessage"] p {line-height:1.8}
+[data-testid="stChatInput"] {border:1px solid #a8cbc7;border-radius:16px;background:white}
+[data-testid="stBottom"] > div {background:#f4f8f8}
+@media(max-width:760px) {
+    [data-testid="stMainBlockContainer"],.block-container {padding:4rem 16px 2rem}
+    .cmm-hero {padding:20px;border-radius:17px}
+    .cmm-hero p {max-width:100%;font-size:14px;text-wrap:balance}
+    .cmm-hero-art {height:52%;width:72%;opacity:.7}
+    .cmm-facts {margin-top:14px;gap:6px}
+    .cmm-facts span {font-size:12px;padding:4px 9px}
+    .cmm-entry-icon {float:left;width:42px;height:42px;border-radius:12px;margin-right:12px}
+    .cmm-entry h3 {line-height:42px;padding:0;font-size:20px}
+    .cmm-entry p {clear:both;font-size:14px;min-height:0;margin:10px 0 12px}
+    [data-testid="stFileUploaderDropzone"] {padding:12px;flex-wrap:wrap}
 }
-[data-testid="stChatMessage"] p { line-height:1.75; }
-[data-testid="stChatInput"] { border:1px solid #b9bee1; border-radius:12px; background:#fff; }
-[data-testid="stBottom"] > div { background:var(--cmm-bg); }
-[data-testid="stExpander"] { background:#fff; border-radius:10px; }
-@media(max-width:640px) {
-    [data-testid="stMainBlockContainer"], .block-container { padding:3.75rem 1rem 1rem; }
-    .cmm-hero { padding:21px 18px; border-radius:12px; }
-    .cmm-hero h1 { font-size:24px; }
-    .cmm-hero-art { display:none; }
-    .cmm-entry { min-height:0; padding:20px; }
+@media(prefers-color-scheme:dark) {
+    .stApp [data-testid="stForm"],.stApp [data-testid="stExpander"],.stApp [data-testid="stChatMessage"],
+    .stApp [data-testid="stFileUploaderDropzone"],.stApp [data-testid="stChatInput"] {background:var(--background-color,#fff)}
 }
 </style>""", unsafe_allow_html=True)
 
@@ -322,7 +305,7 @@ selected = st.session_state.get("assessment_view", "工作台")
 mode = {"工作台": "home", "个人评估": "personal", "群体评估": "group"}[selected]
 
 with st.sidebar:
-    st.markdown('<div class="cmm-brand"><span class="cmm-logo" aria-hidden="true">CMM</span><div><div>CMM-SCREEN</div><div class="cmm-brand-caption">老年心血管代谢性共病风险分层与健康管理助手</div></div></div>', unsafe_allow_html=True)
+    st.markdown('<div class="cmm-brand"><span class="cmm-logo" aria-hidden="true"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M2 16h8l4-11 5 22 4-11h7"/></svg></span><div><div>CMM-SCREEN</div><div class="cmm-brand-caption">老年心血管代谢性共病风险分层与健康管理助手</div></div></div>', unsafe_allow_html=True)
     if mode != "home":
         st.button(
             "返回工作台", use_container_width=True,
@@ -350,29 +333,32 @@ title, description = {
     "personal": ("个人风险评估", "填写体检指标，查看个人风险分层与健康管理建议。"),
     "group": ("群体风险评估", "上传体检表，生成逐人评估结果及高风险待复核清单。"),
 }[mode]
-hero_art = """<svg class="cmm-hero-art" viewBox="0 0 240 170" aria-hidden="true">
-<circle cx="125" cy="85" r="74" fill="#ffffff" fill-opacity=".13"/>
-<rect x="75" y="29" width="103" height="125" rx="19" fill="#f7f8ff"/>
-<rect x="98" y="18" width="58" height="23" rx="10" fill="#b9c4ff"/>
-<text x="126" y="82" text-anchor="middle" fill="#4a48a8" font-size="35" font-weight="700">65+</text>
-<path d="M86 108h24l9-18 13 35 10-17h23" stroke="#6875d9" stroke-width="5" fill="none" stroke-linecap="round"/>
-<circle cx="188" cy="125" r="27" fill="#ffb9bd"/><path d="M175 125h26M188 112v26" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+hero_art = """<svg class="cmm-hero-art" viewBox="0 0 600 220" preserveAspectRatio="none" aria-hidden="true">
+<defs><linearGradient id="mist" x2="0" y2="1"><stop stop-color="#fffde2"/><stop offset="1" stop-color="#fff6ce" stop-opacity=".1"/></linearGradient></defs>
+<circle cx="414" cy="91" r="58" fill="url(#mist)"/>
+<path fill="#91d5ca" d="M0 170 Q130 158 230 110 T386 126 C450 144 518 58 600 67V220H0Z"/>
+<path fill="#65beb6" d="M0 175 Q114 110 230 140 T431 148 Q511 119 600 81V220H0Z"/>
+<path fill="#329c99" d="M0 210 Q156 128 298 172 T600 118V220H0Z"/>
+<path fill="#167b7c" d="M177 220 C380 160 448 244 600 155V220Z"/>
+<path d="M310 52q8 -2 13 5q2 -8 11 -9M342 37q5 -1 9 4q3 -6 8 -6" stroke="#387d79" fill="none" stroke-width="2"/>
+<path d="M94 144H300l14 -18 13 18h15l19 -65 22 101 16 -52 10 16H600" stroke="white" stroke-width="3" stroke-linejoin="round" fill="none" opacity=".86"/>
 </svg>"""
+facts = '<div class="cmm-facts"><span>65 岁及以上</span><span>28 项评估指标</span></div>' if mode == "home" else ""
 st.markdown(
-    f'<div class="cmm-hero"><div><h1>{title}</h1><p>{description}</p></div>{hero_art}</div>',
+    f'<div class="cmm-hero cmm-{mode}"><div><h1>{title}</h1><p>{description}</p>{facts}</div>{hero_art}</div>',
     unsafe_allow_html=True,
 )
 
 if mode == "home":
     st.subheader("选择服务入口")
     cards = (
-        ("个人评估", "♡", "参照个人体检报告填写指标，查看风险分层和健康建议。"),
-        ("群体评估", "▦", "供医务人员批量上传体检表，下载逐人结果和待复核清单。"),
+        ("个人评估", '<circle cx="16" cy="10" r="6"/><path d="M5 28v-2a11 8 0 0 1 22 0v2"/>', "参照个人体检报告填写指标，查看风险分层和健康建议。"),
+        ("群体评估", '<circle cx="12" cy="11" r="5"/><path d="M2 27v-2a10 7 0 0 1 20 0v2M21 6a5 5 0 0 1 0 10m3 3q6 1 6 8"/>', "供医务人员批量上传体检表，下载逐人结果和待复核清单。"),
     )
-    for column, (entry, icon, detail) in zip(st.columns(2, gap="large"), cards):
+    for column, (entry, icon, detail) in zip(st.columns(2, gap="medium"), cards):
         with column:
             st.markdown(
-                f'<div class="cmm-entry"><span class="cmm-entry-icon" aria-hidden="true">{icon}</span>'
+                f'<div class="cmm-entry {"cmm-group" if entry == "群体评估" else "cmm-person"}"><span class="cmm-entry-icon" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">{icon}</svg></span>'
                 f'<h3>{entry}</h3><p>{detail}</p></div>',
                 unsafe_allow_html=True,
             )
